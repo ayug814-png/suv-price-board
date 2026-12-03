@@ -1,13 +1,18 @@
 """Google Flights, read the way its own pages read it (no sign-in needed).
 
-    calendar()  the cheapest fare on every day of a window of about two months, in one request
-    day()       every flight on one day, from the results page: times, layovers, total time and Google's lowest price
-    sellers()   who sells one flight and for how much: the airline itself and travel sites such as Expedia, CheapOair,
-                FlightHub or JustFly (the "Booking options" list on Google Flights)
+    calendar()  the cheapest fare for every day of a window of about two months, in one request (for round trips:
+                every pair of departure and return dates with a stay of so many days)
+    day()       every flight on one day, from the results page: times, layovers, total time and Google's lowest
+                price. For a round trip, the outbound flights, each with the cheapest round trip it's part of; or,
+                once an outbound flight is picked, the return flights, each with the price of that round trip
+    sellers()   who sells one exact trip and for how much: the airline itself and travel sites such as Expedia,
+                CheapOair, FlightHub or JustFly (the "Booking options" list on Google Flights)
 
-Prices are in Canadian dollars for one adult in economy, one way.
+Prices are in Canadian dollars for one adult in economy, taxes and fees included (Google's prices are always the
+total to pay).
 """
 import base64
+import datetime
 import json
 import re
 
@@ -43,31 +48,47 @@ def _number(number, value):
     return _varint(number << 3) + _varint(value)
 
 
-def tfs(origin, dest, date, flights=()):
-    """One adult, economy, one way; `flights` (segments) picks one exact itinerary, as on a booking page."""
+def _tfs_leg(date, origin, dest, flights):
     leg = _text(2, date)
     for f in flights:
         leg += _message(4, _text(1, f["from"]) + _text(2, f["dep"][:10]) + _text(3, f["to"]) + _text(5, f["airline"]) + _text(6, f["number"]))
-    leg += _message(13, _text(2, origin)) + _message(14, _text(2, dest))
-    info = _message(3, leg) + _number(8, 1) + _number(9, 1) + _number(19, 2)
+    return leg + _message(13, _text(2, origin)) + _message(14, _text(2, dest))
+
+
+def tfs(origin, dest, date, flights=(), back_date=None, back_flights=()):
+    """One adult, economy: one way, or a round trip coming back on back_date. `flights` and `back_flights`
+    (segments) pick exact flights, as on a booking page (or, outbound only, the page listing the return flights)."""
+    info = _message(3, _tfs_leg(date, origin, dest, flights))
+    if back_date:
+        info += _message(3, _tfs_leg(back_date, dest, origin, back_flights))
+    info += _number(8, 1) + _number(9, 1) + _number(19, 1 if back_date else 2)
     return base64.urlsafe_b64encode(info).decode().rstrip("=")
 
 
-def search_url(origin, dest, date):
-    return f"{HOME}/travel/flights?tfs={tfs(origin, dest, date)}&{LOCALE}"
+def search_url(origin, dest, date, back_date=None, flights=()):
+    return f"{HOME}/travel/flights?tfs={tfs(origin, dest, date, flights, back_date)}&{LOCALE}"
 
 
-def booking_url(origin, dest, date, flights):
-    """Google Flights' booking page for one itinerary: today's price at every site that sells it, each with a button
-    that continues to that site."""
-    return f"{HOME}/travel/flights/booking?tfs={tfs(origin, dest, date, flights)}&{LOCALE}"
+def booking_url(origin, dest, date, flights, back_date=None, back_flights=()):
+    """Google Flights' booking page for one exact trip: today's price at every site that sells it, each with a
+    button that continues to that site."""
+    return f"{HOME}/travel/flights/booking?tfs={tfs(origin, dest, date, flights, back_date, back_flights)}&{LOCALE}"
 
 
 # ---- requests ----
 
-def _filters(origin, dest, date, selected=None):
-    leg = [[[[origin, 0]]], [[[dest, 0]]], None, 0, None, None, date, None, selected, None, None, None, None, None, 3]
-    return [None, None, 2, None, [], 1, [1, 0, 0, 0], None, None, None, None, None, None, [leg], None, None, None, 1]
+def _filters(origin, dest, date, selected=None, back_date=None, back_selected=None):
+    def leg(start, end, day, picked):
+        return [[[[start, 0]]], [[[end, 0]]], None, 0, None, None, day, None, picked, None, None, None, None, None, 3]
+    legs = [leg(origin, dest, date, selected)]
+    if back_date:
+        legs.append(leg(dest, origin, back_date, back_selected))
+    return [None, None, 1 if back_date else 2, None, [], 1, [1, 0, 0, 0], None, None, None, None, None, None, legs,
+            None, None, None, 1]
+
+
+def _picked(flights):
+    return [[f["from"], f["dep"][:10], f["to"], None, f["airline"], f["number"]] for f in flights] if flights else None
 
 
 def _rpc(fetcher, name, request):
@@ -90,20 +111,32 @@ def _rpc(fetcher, name, request):
     return payloads
 
 
-def calendar(fetcher, origin, dest, start, end):
-    """{'2027-01-20': 861, ...}: the lowest fare Google knows for each day from start to end (up to ~60 days)."""
+def calendar(fetcher, origin, dest, start, end, stay=None):
+    """The lowest fare Google knows for each departure day from start to end (up to ~60 days): {'2027-01-20': 861}.
+    With stay=(8, 10), round trips coming back 8 to 10 days later: {('2027-01-20', '2027-01-29'): 1506, ...}."""
+    if stay:
+        back = (datetime.date.fromisoformat(start) + datetime.timedelta(days=stay[0])).isoformat()
+        request = [None, _filters(origin, dest, start, back_date=back), [start, end], None, list(stay)]
+    else:
+        request = [None, _filters(origin, dest, start), [start, end]]
     prices = {}
-    for payload in _rpc(fetcher, "GetCalendarGraph", [None, _filters(origin, dest, start), [start, end]]):
+    for payload in _rpc(fetcher, "GetCalendarGraph", request):
         for row in _at(payload, 1) or []:
             price = _at(row, 2, 0, 1)
-            if isinstance(_at(row, 0), str) and isinstance(price, (int, float)):
+            if not isinstance(_at(row, 0), str) or not isinstance(price, (int, float)):
+                continue
+            if stay:
+                if isinstance(_at(row, 1), str):
+                    prices[(row[0], row[1])] = price
+            else:
                 prices[row[0]] = price  # later chunks refine earlier ones
     return prices
 
 
-def day(fetcher, origin, dest, date):
-    """Every itinerary on the day's results page that has a price."""
-    html = fetcher.get(search_url(origin, dest, date) + "&tfu=EgQIABABIgA")
+def day(fetcher, origin, dest, date, back_date=None, outbound=None):
+    """Every itinerary on the day's results page that has a price. For a round trip (back_date), the outbound
+    flights; with `outbound` (its segments) picked, the return flights that go with it."""
+    html = fetcher.get(search_url(origin, dest, date, back_date, outbound or ()) + "&tfu=EgQIABABIgA")
     match = RESULTS.search(html)
     if not match:
         if "unusual traffic" in html or "/sorry/" in html:
@@ -121,11 +154,12 @@ def day(fetcher, origin, dest, date):
     return flights
 
 
-def sellers(fetcher, origin, dest, date, flights):
-    """The booking options for one itinerary: [{name, code, airline, price, fare, site, tickets, covers}]."""
-    selected = [[f["from"], f["dep"][:10], f["to"], None, f["airline"], f["number"]] for f in flights]
+def sellers(fetcher, origin, dest, date, flights, back_date=None, back_flights=None):
+    """The booking options for one exact trip (with back_date and back_flights, a round trip):
+    [{name, code, airline, price, fare, site, tickets, covers, flights, billed, parts}]."""
     options = []
-    for payload in _rpc(fetcher, "GetBookingResults", [None, _filters(origin, dest, date, selected)]):
+    request = [None, _filters(origin, dest, date, _picked(flights), back_date, _picked(back_flights))]
+    for payload in _rpc(fetcher, "GetBookingResults", request):
         groups = _at(payload, 1)
         if not isinstance(groups, list):
             continue
@@ -188,18 +222,32 @@ def _itinerary(item):
 
 
 def _option(option):
-    """One row of the booking options. A row naming more than one seller is a trip split over separate tickets."""
+    """One row of the booking options. A row naming more than one seller is a trip split over separate tickets;
+    `parts` then has each ticket: its seller, price and the flights it covers (e.g. the flights there on Delta and
+    the flights back on Cathay Pacific). `billed` is the seller's own currency when it isn't Canadian dollars."""
     tickets = _at(option, 1)
     if not isinstance(tickets, list) or not tickets or not isinstance(_at(tickets, 0, 1), str):
         return None
-    price = _at(option, 7, 0, 1)
+    parsed = _ticket(option)
+    parsed.update(code=_at(tickets, 0, 0), name=_at(tickets, 0, 1), airline=bool(_at(tickets, 0, 3)),
+                  tickets=len(tickets), covers=len(_at(option, 3) or []), parts=[])
+    for part in _at(option, 2) or []:
+        sold_by = _at(part, 1, 0)
+        if isinstance(part, list) and isinstance(_at(sold_by, 1), str):
+            parsed["parts"].append({**_ticket(part), "code": _at(sold_by, 0), "name": _at(sold_by, 1),
+                                    "airline": bool(_at(sold_by, 3))})
+    return parsed
+
+
+def _ticket(row):
+    """What a booking row and each ticket in it share: price, fare name, the seller's site, the flights covered."""
+    price = _at(row, 7, 0, 1)
+    billed = _at(row, 8, 0)
     return {
-        "code": _at(tickets, 0, 0),
-        "name": _at(tickets, 0, 1),
-        "airline": bool(_at(tickets, 0, 3)),
         "price": price if isinstance(price, (int, float)) else None,
-        "fare": _at(option, 21, 3) if isinstance(_at(option, 21, 3), str) else None,
-        "site": _at(option, 5, 0) if isinstance(_at(option, 5, 0), str) else None,
-        "tickets": len(tickets),
-        "covers": len(_at(option, 3) or []),
+        "fare": _at(row, 21, 3) if isinstance(_at(row, 21, 3), str) else None,
+        "site": _at(row, 5, 0) if isinstance(_at(row, 5, 0), str) else None,
+        "flights": [f"{f[0]}{f[1]}" for f in _at(row, 3) or [] if isinstance(f, list) and len(f) > 1],
+        # e.g. ["NPR", 156987]: a ticket that starts in Nepal, billed in Nepali rupees (the price above is in CAD)
+        "billed": billed if isinstance(billed, list) and len(billed) > 1 and isinstance(billed[0], str) and billed[0] != "CAD" else None,
     }

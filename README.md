@@ -1,34 +1,45 @@
 # Flight Board
 
-The website (your domain, behind a password) lists the **10 cheapest flights on one route for each of the next 12
-months**: one way, economy, one adult, in Canadian dollars with taxes. Pick a month at the top and the list switches at
-once. A new search starts every hour.
+The website (your domain, behind a password) lists the **10 cheapest round trips on one route for each of the next 12
+months**: leave in that month and fly back 8 to 10 days later (`stay_days` in `flights.json`), economy, one adult.
+Prices are the round-trip total in Canadian dollars with all taxes and fees included. Pick a month at the top and the
+list switches at once. A new search starts every hour.
 
-Each flight shows the departure, every layover (city, airport and how long), the arrival, the total trip time and time in
-the air, the flight numbers, and every trusted seller's price. Each price links to where it can be bought: Google Flights'
-booking page for that exact trip (it lists the airline and each travel site with a button through to them), or
-Priceline's results for that day.
+Each round trip shows both ways, there and back: the departure, every layover (city, airport and how long), the
+arrival, the total time and time in the air, and the flight numbers. It also shows the trip's length, the time on the
+ground at the destination, and every trusted seller's price. Each price links to Google Flights' booking page for that
+exact round trip, which lists the airline and each travel site with a button through to them.
 
 - **The route** is set in `flights.json` (`from` and `to`). To keep it out of this public repository and its public
   run logs, delete those two lines and add a repository secret `FLIGHT_ROUTE` instead (*Settings* → *Secrets and
   variables* → *Actions* → *New repository secret*), written like `YUL Montreal, LHR London`; on a PC, put `from` and
   `to` in `flights.local.json`.
-- **What counts:** the whole trip on one ticket, sold by the airline itself or a well-known travel site (Expedia,
-  CheapOair, FlightHub, JustFly, Priceline, Trip.com and the like; the list is in `flightboard/sellers.py`).
-- **Left out:** self-transfer trips (separate tickets, where you collect your bags and check in again, as budget sites such
-  as Kiwi.com sell), layovers that change airports (land at Shanghai Pudong, leave from Hongqiao), layovers that switch to a
-  domestic flight in a country you're only passing through (Shanghai to Kunming means entering China and re-checking bags,
-  even on one ticket; see `flightboard/sellers.py`), and fares only offered by smaller agencies (they're named in small
-  print under the trip, not counted).
-- **Where fares come from:** Google Flights, which shows the airlines' own prices and the travel sites that sell each trip,
-  and Priceline. Expedia, CheapOair and most other travel sites block automated searches, so they're covered through
-  Google's list of sellers rather than read directly.
-- **How often:** a search starts every hour on the hour and takes 5 to 30 minutes. It re-checks each month's two cheapest
-  days every hour, other days every few hours, and any day whose fare drops at once. How it decides what to check is
-  described at the top of `flightboard/scan.py`.
+- **What counts:** the whole round trip on one ticket, or two tickets with one for each way (Google's "separate
+  tickets", e.g. Delta there and Cathay Pacific back), sold by the airline itself or a well-known travel site (Expedia,
+  CheapOair, FlightHub, JustFly, Priceline, Trip.com and the like; the list is in `flightboard/sellers.py`). Each way is
+  then still one ticket with bags checked through, so you never check in again at a layover. A two-ticket trip shows
+  both tickets' prices, and a ticket billed in another currency (Nepali rupees, say) is marked, since its CAD price is
+  Google's conversion.
+- **Left out,** on the way there or back: self-transfer trips (separate tickets within one way, where you collect your
+  bags and check in again, as budget sites such as Kiwi.com sell), layovers that change airports (land at Shanghai
+  Pudong, leave from Hongqiao), layovers that switch to a domestic flight in a country you're only passing through
+  (Shanghai to Kunming means entering China and re-checking bags, even on one ticket; see `flightboard/sellers.py`), and
+  fares only offered by smaller agencies (they're named in small print under the trip, not counted).
+- **Where fares come from:** Google Flights, which shows the airlines' own prices and the travel sites that sell each trip.
+  Expedia, CheapOair, Priceline and most other travel sites block automated searches (Priceline turns away every search
+  from GitHub's servers), so they're covered through Google's list of sellers rather than read directly.
+- **Prices** are what the seller charges for the whole round trip, taxes and fees included (Google Flights is searched
+  in Canadian dollars and always shows the total). Checked bags and seat choice can cost extra on some fares; the fare
+  name is shown under each price.
+- **How often:** a search starts every hour on the hour and takes 5 to 40 minutes. It re-checks each month's two cheapest
+  pairs of dates every hour, other pairs every few hours, and any pair whose fare drops at once. How it decides what to
+  check is described at the top of `flightboard/scan.py`.
+- **U.S. connections** are kept but flagged: going, U.S. customs is done at Toronto Pearson before boarding; coming home
+  through a U.S. airport means U.S. customs there (bags off and on again) and security again, even on one ticket.
 - **Badges:** NEW (made the board in the last day) and price moves since the flight was last seen. Each month also shows
   how its cheapest fare moved in the last day.
-- Other settings in `flights.json`: how many months and flights, refresh intervals, request pacing and limits.
+- Other settings in `flights.json`: the trip length (`stay_days`), how many months and flights, refresh intervals,
+  request pacing and limits. Changing the route or the trip length starts the saved results over.
 
 The site used to show the SUV Price Board; that's switched off (see [the end of this page](#suv-price-board-switched-off)).
 
@@ -41,11 +52,14 @@ hour. It needs a GitHub token that may start workflows in this repository and no
    *Generate new token*. Name it `flight board`, pick an *Expiration* (up to a year; note when to renew it), and under
    *Repository access* choose *Only select repositories* → this repository.
 2. *Permissions* → *Repository permissions* → *Actions* → **Read and write**. Nothing else is needed.
-   *Generate token* and copy it.
-3. In this repository: *Settings* → *Secrets and variables* → *Actions* → *New repository secret*, name
-   `GH_DISPATCH_TOKEN`, paste the token.
-4. *Actions* → *Deploy site* → *Run workflow*. From then on the search starts at :00 every hour. Without the token it
-   still runs on GitHub's schedule, just less reliably. When the token expires, make a new one and repeat steps 3 and 4.
+   *Generate token*, then copy the token GitHub shows once: a long code that starts with `github_pat_` (not the name
+   you gave it).
+3. In this repository: *Settings* → *Secrets and variables* → *Actions*. Click the pencil next to `GH_DISPATCH_TOKEN`
+   (or *New repository secret* with that name), paste the token and save.
+4. *Actions* → *Deploy site* → *Run workflow*. Its last step checks the token: "GH_DISPATCH_TOKEN works" means the search
+   now starts at :00 every hour; a red error names what to fix. Without a working token the search still runs on
+   GitHub's schedule, just less reliably, and the board says so at the top. When the token expires, make a new one and
+   repeat steps 3 and 4.
 
 Search right now: *Actions* → *Flight search* → *Run workflow*. On a PC: `python flights.py --force` writes
 `flights.html` (open it in a browser); `python flights.py --render-only` rebuilds the page from saved results.
@@ -84,8 +98,8 @@ Everything runs in the cloud; no PC needs to be on.
 
 ## Files
 
-- `flights.py`: one flight search (writes `flights.html`). `flightboard/`: Google Flights and Priceline readers
-  (`google.py`, `priceline.py`), the seller rules (`sellers.py`), the search itself (`scan.py`) and the page.
+- `flights.py`: one flight search (writes `flights.html`). `flightboard/`: the Google Flights reader (`google.py`), the
+  seller rules (`sellers.py`), the search itself (`scan.py`) and the page.
 - `flights.json`: the route and the search settings.
 - `data/flights_state.json`: the flight search's saved results. `logs/flights.log`: what each search did.
 - `site/`: the website (a Cloudflare Worker). `cloud_sync.py`: moves files to and from the site's storage.

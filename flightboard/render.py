@@ -9,16 +9,16 @@ def write(path, months, state, config, run_info):
     places, airlines = set(), set()
     for month in months:
         for card in month["flights"]:
-            for s in card["segments"]:
+            for s in card["out"]["segments"] + card["back"]["segments"]:
                 places.update((s["from"], s["to"]))
                 airlines.update(code for code in (s["airline"], s.get("operator")) if code)
     data = {
         "route": {"from": config["from"], "to": config["to"]},
         "per": config["per_month"],
+        "stay": config["stay_days"],
         "generated": run_info.get("finished") or run_info.get("started"),
         "next": run_info.get("next"),
         "problems": run_info.get("problems", []),
-        "fx": state.get("fx"),
         "places": {code: state.get("places", {}).get(code, {}) for code in sorted(places)},
         "airlines": {code: state["airlines"][code] for code in sorted(airlines) if code in state.get("airlines", {})},
         "months": months,

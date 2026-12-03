@@ -57,15 +57,16 @@
   .chg.up { color: var(--up); }
 
   /* flight cards */
-  ol.flights { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 540px), 1fr)); gap: 14px; }
-  .flight { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px 14px; display: flex; flex-direction: column; gap: 12px; }
+  ol.flights { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+  .flight { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px 14px; display: flex; flex-direction: column; gap: 14px; }
   .fhead { display: grid; grid-template-columns: auto 1fr auto; gap: 4px 14px; align-items: start; }
   .rank { font-size: 13px; font-weight: 700; color: var(--muted); background: var(--chip); border-radius: 8px; padding: 3px 8px; margin-top: 6px; font-variant-numeric: tabular-nums; }
   .big { font-size: 30px; line-height: 1.1; font-weight: 750; font-variant-numeric: tabular-nums; text-decoration: none; color: var(--ink); letter-spacing: -0.01em; }
   .big:hover { text-decoration: underline; }
   .big .cur { font-size: 13px; font-weight: 650; letter-spacing: 0.03em; opacity: 0.7; margin-left: 4px; }
   .flight.first .big { background: var(--best-bg); color: var(--best-ink); padding: 0 8px; border-radius: 8px; }
-  .by { color: var(--muted); font-size: 13.5px; margin-top: 3px; }
+  .incl { color: var(--ink); font-size: 13.5px; font-weight: 600; margin-top: 4px; }
+  .by { color: var(--muted); font-size: 13.5px; margin-top: 1px; }
   .by b { color: var(--ink); font-weight: 600; }
   .total { text-align: right; }
   .total .t { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -75,8 +76,12 @@
   .tag.new { background: var(--new-bg); color: var(--new-ink); }
   .tag.down { background: var(--best-bg); color: var(--best-ink); }
   .tag.up { color: var(--up); border: 1px solid currentColor; }
-  .dates { font-weight: 650; font-size: 15.5px; }
-  .dates .meta { font-weight: 400; }
+  /* the two halves of the trip, side by side when there's room */
+  .legs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: 16px 32px; }
+  .legbox h3 { font-size: 12px; font-weight: 750; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); margin: 0; }
+  .legbox h3 span { letter-spacing: normal; text-transform: none; font-weight: 600; }
+  .legbox .lsum { color: var(--muted); font-size: 13.5px; margin: 2px 0 8px; }
+  .legbox .lsum b { color: var(--ink); font-size: 15px; font-variant-numeric: tabular-nums; }
 
   /* the route: start, each layover, end */
   ol.route { list-style: none; margin: 0; padding: 0; }
@@ -97,6 +102,7 @@
   .layover { display: inline-block; background: var(--chip); border-radius: 8px; padding: 6px 10px; }
   .layover .d { font-weight: 700; font-variant-numeric: tabular-nums; }
   .layover .why { color: var(--muted); font-size: 12.5px; }
+  .layover .flag { display: inline-block; margin-left: 4px; font-size: 11.5px; font-weight: 700; color: var(--warn-ink); background: var(--warn-bg); border-radius: 4px; padding: 1px 6px; }
   .meta { color: var(--faint); font-size: 12.5px; }
 
   .sellers { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; border-top: 1px solid var(--line); padding-top: 10px; }
@@ -124,9 +130,9 @@
     .flight { padding: 14px 14px 12px; }
     .fhead { grid-template-columns: auto 1fr; }
     .total { grid-column: 2; text-align: left; }
-    .total .t { font-size: 17px; display: inline; }
-    .total .l { display: inline; margin-left: 4px; }
-    .total .l + .l::before { content: "· "; }
+    .total .t { font-size: 16px; }
+    .total .l { display: inline; }
+    .total .l + .l::before { content: " · "; }
     .big { font-size: 27px; }
     .route .time { font-size: 16.5px; }
     .route .place { font-size: 15px; }
@@ -171,6 +177,12 @@ const D = /*__FLIGHT_DATA__*/null;
   // Big U.S. airports. The U.S. has no airside transit: changing planes there means going through U.S. immigration and
   // customs (for flights from Canada's big airports, before boarding), so the traveller must be allowed into the U.S.
   const US = new Set("ATL BOS BWI CLT CVG DCA DEN DFW DTW EWR FLL HNL IAD IAH JFK LAS LAX LGA MCO MIA MSP ORD PDX PHL PHX SAN SEA SFO SJC SLC".split(" "));
+  // Canadian airports with U.S. preclearance (U.S. immigration and customs are done there, before boarding), and the
+  // ones a trip home from abroad may land at first (Canadian customs there, then security again for the next flight).
+  const PRECLEAR = new Set("YYZ YUL YVR YYC YEG YOW YHZ YWG".split(" "));
+  const CANADA = new Set("YYZ YUL YVR YYC YEG YOW YHZ YWG YQB YXE YQR YYJ".split(" "));
+  const currencyName = (() => { try { const n = new Intl.DisplayNames(["en"], { type: "currency" }); return (c) => n.of(c) || c; } catch (e) { return (c) => c; } })();
+  const money = (c, a) => { try { return new Intl.NumberFormat("en", { style: "currency", currency: c, currencyDisplay: "code", maximumFractionDigits: 0 }).format(a).replace(/\u00a0/g, " "); } catch (e) { return c + " " + a; } };
   const fmtPrice = (p) => cad.format(p).replace("CA", "");
   const timeOnly = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" });
   // Flight times are local to each airport, so they are formatted as written, never shifted to the viewer's zone.
@@ -178,9 +190,16 @@ const D = /*__FLIGHT_DATA__*/null;
   const utcDay = new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
   const utcMonth = new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
   const utcMonthShort = new Intl.DateTimeFormat("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
+  const utcShort = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
   const local = (s) => { const [d, t = "00:00"] = s.split("T"); const [y, m, dd] = d.split("-").map(Number); const [h, mi] = t.split(":").map(Number); return new Date(Date.UTC(y, m - 1, dd, h, mi)); };
   const dayDiff = (a, b) => Math.round((local(b.slice(0, 10)) - local(a.slice(0, 10))) / 86400000);
   const dur = (min) => (min == null ? "" : Math.floor(min / 60) + "h" + (min % 60 ? " " + (min % 60) + "m" : ""));
+  // 10230 minutes -> "7 days 2 h"
+  const days = (min) => { let d = Math.floor(min / 1440), h = Math.round((min % 1440) / 60); if (h === 24) { d += 1; h = 0; }
+    return (d ? d + (d === 1 ? " day" : " days") : "") + (h ? (d ? " " : "") + h + " h" : d ? "" : "0 h"); };
+  // "2027-02-03", "2027-02-12" -> "Feb 3–12"; across months "Feb 26 – Mar 7"
+  const span = (a, b) => (a.slice(0, 7) === b.slice(0, 7) ? utcShort.format(local(a)) + "–" + Number(b.slice(8, 10)) : utcShort.format(local(a)) + " – " + utcShort.format(local(b)));
+  const stays = () => (D.stay[0] === D.stay[1] ? D.stay[0] : D.stay[0] + " to " + D.stay[1]);
   const place = (code) => (D.places[code] || {});
   const city = (code) => place(code).city || (code === D.route.from.code ? D.route.from.city : code === D.route.to.code ? D.route.to.city : "") || place(code).airport || code;
   const airline = (code) => D.airlines[code] || code;
@@ -201,9 +220,9 @@ const D = /*__FLIGHT_DATA__*/null;
       const label = utcMonthShort.format(local(m.month + "-01"));
       return `<button class="month${cheapest(i) ? " cheapest" : ""}" role="tab" id="tab-${m.month}" data-month="${m.month}"
         aria-selected="${m.month === current}" tabindex="${m.month === current ? 0 : -1}" aria-controls="panel"
-        title="${cheapest(i) ? "Lowest fare of all months" : low == null && m.settled && !m.days_priced ? "Airlines haven't published fares this far out yet" : ""}">
+        title="${cheapest(i) ? "Lowest round-trip fare of all months" : low == null && m.settled && !m.pairs_priced ? "Airlines haven't published fares this far out yet" : ""}">
         <span class="m">${esc(label)}</span>
-        <span class="p${low == null ? " none" : ""}">${low != null ? fmtPrice(low) : m.settled && !m.days_priced ? "no fares" : "checking…"}</span></button>`;
+        <span class="p${low == null ? " none" : ""}">${low != null ? fmtPrice(low) : m.settled && !m.pairs_priced ? "no fares" : "checking…"}</span></button>`;
     }).join("");
   }
 
@@ -213,31 +232,30 @@ const D = /*__FLIGHT_DATA__*/null;
     const name = utcMonth.format(local(m.month + "-01"));
     const parts = [];
     if (m.flights.length) {
-      parts.push(`Cheapest <b>${fmtPrice(m.flights[0].price)}</b>`);
+      parts.push(`Cheapest round trip <b>${fmtPrice(m.flights[0].price)}</b>`);
       if (m.low_day_ago != null && m.low_day_ago !== m.flights[0].price) {
         const d = m.flights[0].price - m.low_day_ago;
         parts.push(`<span class="chg ${d < 0 ? "down" : "up"}">${d < 0 ? "↓" : "↑"} ${fmtPrice(Math.abs(d))} since yesterday</span>`);
       }
     }
-    if (m.days_priced) parts.push(`${m.days_priced} days' fares compared, the ${m.days_open === 1 ? "cheapest" : m.days_open + " cheapest"} searched flight by flight`);
+    if (m.pairs_priced) parts.push(`${m.pairs_priced} pairs of dates compared, the ${m.pairs_open === 1 ? "cheapest" : m.pairs_open + " cheapest"} searched flight by flight`);
     if (!m.settled) parts.push("still checking more fares; the next hourly search continues");
-    $("#summary").innerHTML = `<h2>${esc(name)}</h2><span class="note">${parts.join(" · ")}</span>`;
+    $("#summary").innerHTML = `<h2>Leaving in ${esc(name)}</h2><span class="note">${parts.join(" · ")}</span>`;
     const also = $("#also");
     also.hidden = !(m.also && m.also.length);
     if (!also.hidden) {
-      also.innerHTML = `Google's fare calendar also shows ${fmtPrice(m.flights[m.flights.length - 1].price)} or less on ${m.also.length} more day${m.also.length > 1 ? "s" : ""} (not checked one by one): ` +
-        m.also.map((a) => `<a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(utcDay.format(local(a.day)))} ${fmtPrice(a.price)}</a>`).join(" · ");
+      also.innerHTML = `Google's fare calendar also shows ${fmtPrice(m.flights[m.flights.length - 1].price)} or less for ${m.also.length} more pair${m.also.length > 1 ? "s" : ""} of dates (not checked one by one): ` +
+        m.also.map((a) => `<a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(span(a.out, a.back))} ${fmtPrice(a.price)}</a>`).join(" · ");
     }
     $("#flights").innerHTML = m.flights.length
       ? m.flights.map((f, i) => card(f, i)).join("")
-      : `<li class="nores">${m.days_priced ? "No single-ticket fares from trusted sellers found for this month yet. The hourly search keeps looking." : "Airlines haven't published fares this far out yet, or the first search hasn't reached this month."}</li>`;
+      : `<li class="nores">${m.pairs_priced ? "No round trips from trusted sellers found for this month yet. The hourly search keeps looking." : "Airlines haven't published fares this far out yet, or the first search hasn't reached this month."}</li>`;
   }
 
   function card(f, i) {
-    const segs = f.segments;
-    const first = segs[0], last = segs[segs.length - 1];
-    const air = segs.reduce((sum, s) => sum + (s.minutes || 0), 0);
-    const plus = dayDiff(first.dep, last.arr);
+    const out = f.out.segments, back = f.back.segments;
+    const arrive = out[out.length - 1], leave = back[0];
+    const ground = Math.round((local(leave.dep) - local(arrive.arr)) / 60000); // both local times in the same city
     const best = f.offers[0];
     const tags = [];
     if (f.first && Date.now() - Date.parse(f.first) < 24 * 3600000) tags.push('<span class="tag new">NEW</span>');
@@ -245,8 +263,49 @@ const D = /*__FLIGHT_DATA__*/null;
       const d = f.price - f.was;
       tags.push(`<span class="tag ${d < 0 ? "down" : "up"}" title="Was ${fmtPrice(f.was)} ${esc(ago(f.changed))}">${d < 0 ? "↓" : "↑"} ${fmtPrice(Math.abs(d))}</span>`);
     }
-    const route = [];
-    route.push(point("start", first.dep, first.from, utcDay.format(local(first.dep))));
+    const two = best.tickets; // a round trip sold as two tickets, one each way
+    const sellers = f.offers.map((o, k) => `<a class="seller${k === 0 ? " cheap" : ""}" href="${esc(f.url)}" target="_blank" rel="noopener"
+        title="${o.tickets ? `Two tickets: ${esc(o.tickets[0].name)} ${fmtPrice(o.tickets[0].price)} for the flights there, ${esc(o.tickets[1].name)} ${fmtPrice(o.tickets[1].price)} for the flights back. Opens Google Flights' booking page for this round trip, with a button for each` : `Opens Google Flights' booking page for this exact round trip, where ${esc(o.name)} has a button to continue to its own site`}">
+        ${esc(o.name)} <span class="sp">${fmtPrice(o.price)}</span></a>`).join("");
+    const by = two
+      ? `2 tickets: <b>${esc(two[0].name)}</b> there ${fmtPrice(two[0].price)} · <b>${esc(two[1].name)}</b> back ${fmtPrice(two[1].price)}`
+      : `on <b>${esc(best.name)}</b>${best.fare ? " · " + esc(best.fare) : ""}`;
+    const twoNote = two ? `<div class="fine">Two tickets, one each way. Each way is a single ticket with your bags checked through, so you never check in again at a layover; the two are booked, changed and cancelled separately.</div>` : "";
+    const billed = (two || [best]).filter((t) => t.billed).map((t) => `${esc(t.name)}${two ? "'s ticket" : ""} is billed as ${esc(money(t.billed[0], t.billed[1]))} (${esc(currencyName(t.billed[0]))})`);
+    const billedNote = billed.length ? `<div class="fine">${billed.join("; ")}. The CAD price is Google's conversion: the exchange rate and your card's foreign-currency fee can change it a little.</div>` : "";
+    const viaUS = [...new Set(out.slice(1).concat(back.slice(1)).map((s) => s.from).filter((c) => US.has(c)))];
+    const homeUS = back.slice(1).map((s) => s.from).find((c) => US.has(c));
+    const usNote = viaUS.length ? `<div class="fine">Connects in the U.S. (${esc(viaUS.join(", "))}), so you need to be allowed into the U.S. (Canadian citizens are; others may need a visa or ESTA)` +
+      (homeUS ? `. Coming home, you clear U.S. customs in ${esc(city(homeUS))}: pick up your bags, drop them off again and go through security again before the flight to ${esc(city(back[back.length - 1].to))}` : "") + `.</div>` : "";
+    return `<li class="flight${i === 0 ? " first" : ""}">
+      <div class="fhead">
+        <span class="rank">#${i + 1}</span>
+        <div>
+          <a class="big" href="${esc(f.url)}" target="_blank" rel="noopener">${fmtPrice(f.price)}<span class="cur">CAD</span></a>
+          <div class="incl">Round trip · taxes &amp; fees included</div>
+          <div class="by">${by}</div>
+          ${tags.length ? `<div class="tags">${tags.join("")}</div>` : ""}
+        </div>
+        <div class="total"><div class="t">${esc(utcShort.format(local(out[0].dep)))} → ${esc(utcShort.format(local(leave.dep)))}</div>
+          <div class="l">${dayDiff(out[0].dep, leave.dep)}-day trip</div>
+          ${ground > 0 ? `<div class="l">${esc(days(ground))} in ${esc(city(arrive.to))}</div>` : ""}</div>
+      </div>
+      <div class="legs">${legBox("Going", f.out, "there")}${legBox("Coming back", f.back, "back")}</div>
+      <div class="sellers"><span class="lbl">Buy from</span>${sellers}${f.checked ? `<span class="fine checked">prices checked ${esc(ago(f.checked))}</span>` : ""}</div>
+      ${f.others && f.others.length ? `<div class="fine">Also listed by ${esc(f.others.join(", "))} (smaller agencies, not counted)</div>` : ""}
+      ${twoNote}${billedNote}${usNote}
+    </li>`;
+  }
+
+  // One way of the round trip: its start, each flight and layover, and where it lands.
+  function legBox(title, half, way) {
+    const segs = half.segments;
+    let enteredUS = false, enteredCanada = false;
+    const first = segs[0], last = segs[segs.length - 1];
+    const air = segs.reduce((sum, s) => sum + (s.minutes || 0), 0);
+    const plus = dayDiff(first.dep, last.arr);
+    const stops = segs.length - 1;
+    const route = [point("start", first.dep, first.from, utcDay.format(local(first.dep)))];
     segs.forEach((s, k) => {
       route.push(leg(s));
       const next = segs[k + 1];
@@ -256,35 +315,20 @@ const D = /*__FLIGHT_DATA__*/null;
         if (dayDiff(s.arr, next.dep) > 0) why.push("overnight");
         if (wait >= 12 * 60) why.push("long wait");
         if (wait < 75) why.push("tight connection");
+        // Landing in the U.S. (or Canada) from abroad means customs at that airport: bags off and on again, then
+        // security again for the next flight, even on one ticket. Going, U.S. customs is done in Canada (preclearance).
+        let flag = "";
+        if (way === "back" && US.has(s.to) && !enteredUS) { enteredUS = true; flag = "U.S. customs · security again"; }
+        else if (way === "back" && CANADA.has(s.to) && !enteredCanada) { enteredCanada = true; flag = "Canadian customs · security again"; }
+        else if (way === "there" && US.has(s.to) && !enteredUS && PRECLEAR.has(first.from)) { enteredUS = true; why.push("U.S. customs done in " + city(first.from)); }
         route.push(`<li class="stop"><span class="layover">Layover <span class="d">${dur(wait)}</span> in <b>${esc(city(s.to))}</b>
-          <span class="code">${esc(s.to)}</span>${why.length ? ` <span class="why">· ${why.join(" · ")}</span>` : ""}</span></li>`);
+          <span class="code">${esc(s.to)}</span>${why.length ? ` <span class="why">· ${esc(why.join(" · "))}</span>` : ""}${flag ? ` <span class="flag">${esc(flag)}</span>` : ""}</span></li>`);
       }
     });
     route.push(point("end", last.arr, last.to, utcDay.format(local(last.arr)) + (plus > 0 ? ` (+${plus} day${plus > 1 ? "s" : ""})` : "")));
-    const stops = segs.length - 1;
-    const sellers = f.offers.map((o, k) => `<a class="seller${k === 0 ? " cheap" : ""}" href="${esc(o.url)}" target="_blank" rel="noopener"
-        title="${o.name === "Priceline" ? "Opens Priceline's results for this day. Priceline bills in US dollars; the price here is converted to Canadian dollars" : "Opens Google Flights' booking page for this exact trip, where " + esc(o.name) + " has a button to continue to its own site"}">
-        ${esc(o.name)} <span class="sp">${fmtPrice(o.price)}</span></a>`).join("");
-    const usdNote = best.usd ? `<div class="fine">Priceline bills in US dollars. The price shown is the Canadian-dollar equivalent at the Bank of Canada rate; your card may add a currency fee.</div>` : "";
-    const viaUS = segs.slice(1).map((s) => s.from).filter((c) => US.has(c));
-    const usNote = viaUS.length ? `<div class="fine">Changes planes in the U.S. (${esc(viaUS.join(", "))}), which means going through U.S. immigration and customs, so you need to be allowed into the U.S. (Canadian citizens are; others may need a visa or ESTA).</div>` : "";
-    return `<li class="flight${i === 0 ? " first" : ""}">
-      <div class="fhead">
-        <span class="rank">#${i + 1}</span>
-        <div>
-          <a class="big" href="${esc(best.url)}" target="_blank" rel="noopener">${fmtPrice(f.price)}<span class="cur">CAD</span></a>
-          <div class="by">on <b>${esc(best.name)}</b>${best.fare ? " · " + esc(best.fare) : ""}</div>
-          ${tags.length ? `<div class="tags">${tags.join("")}</div>` : ""}
-        </div>
-        <div class="total"><div class="t">${dur(f.minutes)}</div><div class="l">total trip · ${stops === 0 ? "nonstop" : stops + " stop" + (stops > 1 ? "s" : "")}</div>
-          <div class="l">${dur(air)} in the air</div></div>
-      </div>
-      <div class="dates">${esc(utcDay.format(local(first.dep)))} → ${esc(utcDay.format(local(last.arr)))}</div>
-      <ol class="route">${route.join("")}</ol>
-      <div class="sellers"><span class="lbl">Buy from</span>${sellers}${f.checked ? `<span class="fine checked">prices checked ${esc(ago(f.checked))}</span>` : ""}</div>
-      ${f.others && f.others.length ? `<div class="fine">Also listed by ${esc(f.others.join(", "))} (smaller agencies, not counted)</div>` : ""}
-      ${usdNote}${usNote}
-    </li>`;
+    return `<section class="legbox"><h3>${esc(title)} <span>· ${esc(utcDay.format(local(first.dep)))}</span></h3>
+      <div class="lsum"><b>${dur(half.minutes)}</b> · ${stops === 0 ? "nonstop" : stops + " stop" + (stops > 1 ? "s" : "")} · ${dur(air)} in the air</div>
+      <ol class="route">${route.join("")}</ol></section>`;
   }
 
   function point(kind, stamp, code, day) {
@@ -318,17 +362,20 @@ const D = /*__FLIGHT_DATA__*/null;
   }
 
   function renderStatic() {
-    $("#title").textContent = `${D.route.from.city} → ${D.route.to.city} flights`;
-    document.title = `${D.route.from.city} to ${D.route.to.city} flights`;
-    $("#sub").innerHTML = `The ${D.per} cheapest one-way economy fares for one adult in each month, from ${esc(D.route.from.city)} (${esc(D.route.from.code)}) to ${esc(D.route.to.city)} (${esc(D.route.to.code)}).
-      One ticket for the whole trip, sold by the airline or a trusted travel site, with no airport changes. All prices are in Canadian dollars (CAD), taxes included, and link to where you can buy them.`;
+    $("#title").textContent = `${D.route.from.city} ⇄ ${D.route.to.city} round trips`;
+    document.title = `${D.route.from.city} to ${D.route.to.city} round trips`;
+    $("#sub").innerHTML = `The ${D.per} cheapest round trips for one adult in economy, by the month you leave: from ${esc(D.route.from.city)} (${esc(D.route.from.code)}) to ${esc(D.route.to.city)} (${esc(D.route.to.code)}), flying back ${stays()} days later.
+      Sold by the airline or a trusted travel site as one ticket, or one ticket each way, so you never collect your bags and check in again at a layover. Prices are the full round-trip total in Canadian dollars (CAD), taxes and fees included, and link to where you can buy them.`;
     const rules = [
-      ["Where the fares come from", "Google Flights (which lists the airlines' own prices and travel sites such as Expedia, CheapOair, FlightHub and JustFly when they sell the trip) and Priceline. Sites that block automated searches can't be read directly; they appear whenever Google lists them."],
-      ["What's left out", "Self-transfer trips (separate tickets where you collect your bags and check in again), layovers that change airports, layovers that switch to a domestic flight in a country you're only passing through (landing in Shanghai to fly on to Kunming means going through Chinese immigration and checking bags in again), and fares only offered by smaller agencies (they're named in small print under the trip)."],
-      ["How the ten are picked", "Google's fare calendar gives the lowest fare on every day of the month. The cheapest days are opened and their cheapest trips are checked one by one with the booking sites. A month is done when nothing unchecked could beat its tenth fare."],
-      ["How often", "A search starts every hour on the hour. The two cheapest days of each month are re-checked every hour, other days every few hours, and any day whose fare drops right away."],
-      ["Prices", "All in Canadian dollars (CAD), taxes and fees included, for one adult in economy, one way. Google Flights is searched in Canadian dollars. Priceline only quotes US dollars, so its fares are converted to CAD at the Bank of Canada's daily rate" + (D.fx ? ` (${D.fx.rate.toFixed(4)} on ${esc(D.fx.date)})` : "") + ", and your card may add a fee. Fares change quickly; the seller's checkout shows the final price."],
-      ["Links", "A price opens Google Flights' booking page for that exact trip, which lists every seller with a button to their site. Priceline prices open Priceline's results for that day."],
+      ["Where the fares come from", "Google Flights, which lists the airline's own price and travel sites such as Expedia, CheapOair, FlightHub and JustFly whenever they sell the trip. Those sites block automated searches, so they can't be read directly; they appear whenever Google lists them."],
+      ["Tickets", "One ticket for the whole round trip, or two tickets, one for each way (Google's \u201cseparate tickets\u201d): each way is still a single ticket with your bags checked through. A two-ticket trip shows both tickets' prices."],
+      ["What's left out", "Self-transfer trips (separate tickets within one way, where you collect your bags and check in again), layovers that change airports, layovers that switch to a domestic flight in a country you're only passing through (landing in Shanghai to fly on to Kunming means going through Chinese immigration and checking bags in again), on the way there or back, and fares only offered by smaller agencies (they're named in small print under the trip)."],
+      ["How the ten are picked", `Google's fare calendar gives the lowest round-trip fare for every pair of dates: leaving on each day of the month and flying back ${stays()} days later. The cheapest pairs are opened, then their cheapest flights there and the flights back that go with them, and the cheapest round trips are checked one by one with the booking sites. A month is done when nothing unchecked could beat its tenth fare.`],
+      ["How often", "A search starts every hour on the hour. Each month's two cheapest pairs of dates are re-checked every hour, others every few hours, and any pair whose fare drops right away."],
+      ["Prices", "The total for both flights in Canadian dollars (CAD), with all taxes and fees included, for one adult in economy: Google Flights is searched in Canadian dollars and its prices are what the seller charges. Fares change quickly, and checked bags or seat choice can cost extra on some fares (the fare name is shown under the price); the seller's checkout shows the final price before you pay."],
+      ["Changing planes in the U.S.", (PRECLEAR.has(D.route.from.code) ? `Going, U.S. customs is done in ${esc(D.route.from.city)} before you board (U.S. preclearance). ` : "") +
+        "Coming home through a U.S. airport, you clear U.S. customs there: pick up your bags, drop them off again and go through security again, even on one ticket. Those layovers are flagged."],
+      ["Links", "A price opens Google Flights' booking page for that exact round trip, which lists every seller with a button to their site (for a two-ticket trip, one for each ticket). The dates under a month open Google Flights' results for those two days."],
     ];
     $("#rules").innerHTML = rules.map(([t, d]) => `<dt>${esc(t)}</dt><dd>${d}</dd>`).join("");
     const foot = [];

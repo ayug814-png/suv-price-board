@@ -4,7 +4,7 @@
 // are signed with SESSION_SECRET and the password itself, so changing the password signs everyone out.
 //
 // The Worker also starts the hourly flight search on the hour (see scheduled() below), because GitHub's own
-// schedule often runs late or skips runs.
+// schedule often runs late or skips runs. When GitHub turns that start down, the board says so (startNotice()).
 
 const SESSION_COOKIE = "board_session";
 const SESSION_DAYS = 30;
@@ -18,6 +18,8 @@ const SECURITY_HEADERS = {
 const PAGES = {
   "/": { key: "flights.html", title: "Flight Board" },
 };
+// The outcome of the latest hourly start, so the board can say when the site couldn't start the search.
+const START_KEY = "hourly_start.json";
 const encoder = new TextEncoder();
 // Secrets piped into `wrangler secret put` can pick up a trailing newline.
 const secret = (env, name) => (env[name] || "").replace(/[\r\n]+$/, "");
@@ -39,9 +41,9 @@ export default {
     if (!(await hasSession(request, env))) {
       return respond(loginPage(url.searchParams.has("failed") ? "That password didn't match." : "", path), 200);
     }
-    const board = await env.BOARD.get(page.key);
+    const [board, start] = await Promise.all([env.BOARD.get(page.key), env.BOARD.get(START_KEY)]);
     if (!board) return respond(messagePage(page.title, "The board is warming up", "The first search hasn't been uploaded yet. Check back in a few minutes."), 503);
-    return respond(board.replace("</body>", signOut() + "</body>"), 200);
+    return respond(board.replace("<body>", "<body>" + startNotice(start)).replace("</body>", signOut() + "</body>"), 200);
   },
 
   async scheduled(controller, env, ctx) {
@@ -58,19 +60,52 @@ async function startFlightSearch(env) {
     console.log("flight search: GH_DISPATCH_TOKEN or GITHUB_REPO isn't set, so GitHub's own schedule starts it instead");
     return;
   }
-  const response = await fetch(`https://api.github.com/repos/${repo}/actions/workflows/flights.yml/dispatches`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Accept: "application/vnd.github+json",
-      "X-GitHub-Api-Version": "2022-11-28",
-      "User-Agent": "price-board-worker",
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ ref: env.GITHUB_BRANCH || "main" }),
-  });
-  if (response.status === 204) console.log("flight search started");
-  else console.log(`flight search: GitHub answered ${response.status}: ${(await response.text()).slice(0, 300)}`);
+  let status = 0;
+  let message = "";
+  try {
+    const response = await fetch(`https://api.github.com/repos/${repo}/actions/workflows/flights.yml/dispatches`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "price-board-worker",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ ref: env.GITHUB_BRANCH || "main" }),
+    });
+    status = response.status;
+    if (status !== 204) {
+      const text = await response.text();
+      try { message = String(JSON.parse(text).message || text); } catch (e) { message = text; }
+    }
+  } catch (e) {
+    message = String(e);
+  }
+  message = message.slice(0, 200);
+  console.log(status === 204 ? "flight search started" : `flight search: GitHub answered ${status}: ${message}`);
+  try {
+    await env.BOARD.put(START_KEY, JSON.stringify({ at: new Date().toISOString(), status, message }));
+  } catch (e) {
+    console.log(`couldn't save the hourly start's outcome: ${e}`);
+  }
+}
+
+// A notice at the top of the board while the site's hourly start isn't working (nothing when it is).
+function startNotice(saved) {
+  let last = null;
+  try { last = JSON.parse(saved || "null"); } catch (e) {}
+  if (!last || last.status === 204) return "";
+  const why = last.status === 401 ? "GitHub doesn't accept the token the site uses (GH_DISPATCH_TOKEN)"
+    : last.status === 403 || last.status === 404 ? "the token the site uses (GH_DISPATCH_TOKEN) isn't allowed to start the search"
+    : "GitHub didn't take the site's request";
+  const said = last.message ? ` (GitHub said: “${escapeHtml(last.message)}”)` : "";
+  return `<div class="wrap" style="padding-bottom:0"><div class="banner" role="status">The site couldn't start the hourly flight search: ${why}${said}. ` +
+    `Searches still run on GitHub's backup schedule, which is often late. To fix it, follow “Make the flight search start on the hour” in the README.</div></div>`;
+}
+
+function escapeHtml(text) {
+  return String(text).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
 async function login(request, env) {
