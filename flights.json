@@ -1,0 +1,12 @@
+{
+  "from": {"code": "YYZ", "city": "Toronto"},
+  "to": {"code": "KTM", "city": "Kathmandu"},
+  "months": 12,
+  "per_month": 10,
+  "refresh": {"hourly_days_per_month": 2, "other_days_hours": 6, "booking_check_hours": 6},
+  "limits": {"day_pages": 60, "booking_checks": 160, "priceline_pages": 24},
+  "max_minutes": 28,
+  "skip_if_ran_within_minutes": 40,
+  "priceline": {"enabled": true, "days_per_month": 2},
+  "pacing": {"google_seconds": 4, "priceline_seconds": 5, "jitter_seconds": 3}
+}

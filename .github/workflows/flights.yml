@@ -1,0 +1,57 @@
+name: Flight search
+
+# Finds the cheapest flights on the flight board's route month by month and publishes the board (your domain/flights).
+# The site starts this at the top of every hour (needs the GH_DISPATCH_TOKEN secret, see the README). GitHub's own
+# schedule below is only a fallback, since GitHub often starts scheduled runs late or skips them; a run that starts
+# within 40 minutes of the previous one does nothing.
+on:
+  schedule:
+    - cron: "3 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: flights
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+    steps:
+      - id: check
+        env:
+          TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CLOUDFARE_API_TOKEN }}
+          ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || secrets.CLOUDFARE_ACCOUNT_ID }}
+        run: |
+          if [ -n "$TOKEN" ] && [ -n "$ACCOUNT" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Cloudflare isn't connected yet (see the README), so there's nowhere to publish the board. Skipping."
+          fi
+
+  search:
+    needs: check
+    if: needs.check.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # Optional, e.g. "YUL Montreal, LHR London"; otherwise flights.json. A secret, so it never shows in the public logs.
+      FLIGHT_ROUTE: ${{ secrets.FLIGHT_ROUTE }}
+      # The Cloudflare secrets are also accepted under the spelling CLOUDFARE_*; cloud_sync.py trims stray whitespace.
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CLOUDFARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || secrets.CLOUDFARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Fetch the saved flight results from the site
+        run: python cloud_sync.py pull flights
+      - name: Search for flights and rebuild the board
+        run: python flights.py
+      - name: Publish the board
+        run: python cloud_sync.py push flights

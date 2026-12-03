@@ -1,8 +1,11 @@
-// Password gate in front of the price board.
+// Password gate in front of the price boards: the SUV board at / and the flight board at /flights.
 //
-// The scanner (GitHub Actions) writes the finished board.html straight into this Worker's KV namespace.
-// Visitors only get it with a session cookie, which they receive by entering BOARD_PASSWORD. Sessions are
-// signed with SESSION_SECRET and the password itself, so changing the password signs everyone out.
+// The scanners (GitHub Actions) write the finished board.html and flights.html straight into this Worker's KV
+// namespace. Visitors only get them with a session cookie, which they receive by entering BOARD_PASSWORD. Sessions
+// are signed with SESSION_SECRET and the password itself, so changing the password signs everyone out.
+//
+// The Worker also starts the hourly flight search on the hour (see scheduled() below), because GitHub's own
+// schedule often runs late or skips runs.
 
 const SESSION_COOKIE = "board_session";
 const SESSION_DAYS = 30;
@@ -11,6 +14,10 @@ const SECURITY_HEADERS = {
   "Referrer-Policy": "no-referrer",
   "X-Frame-Options": "DENY",
   "X-Content-Type-Options": "nosniff",
+};
+const PAGES = {
+  "/": { key: "board.html", title: "SUV Price Board" },
+  "/flights": { key: "flights.html", title: "Flight Board" },
 };
 const encoder = new TextEncoder();
 // Secrets piped into `wrangler secret put` can pick up a trailing newline.
@@ -26,27 +33,58 @@ export default {
     if (url.pathname === "/robots.txt") return respond("User-agent: *\nDisallow: /\n", 200, "text/plain");
     if (url.pathname === "/login" && request.method === "POST") return login(request, env);
     if (url.pathname === "/logout") return redirect("/", `${SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`);
-    if (url.pathname !== "/") return redirect("/");
+    const path = url.pathname.replace(/\/+$/, "") || "/";
+    const page = Object.hasOwn(PAGES, path) && PAGES[path];
+    if (!page) return redirect("/");
 
     if (!(await hasSession(request, env))) {
-      return respond(loginPage(url.searchParams.has("failed") ? "That password didn't match." : ""), 200);
+      return respond(loginPage(url.searchParams.has("failed") ? "That password didn't match." : "", path), 200);
     }
-    const board = await env.BOARD.get("board.html");
-    if (!board) return respond(messagePage("The board is warming up", "The first scan hasn't been uploaded yet. Check back in a few minutes."), 503);
-    return respond(board.replace("</body>", SIGN_OUT + "</body>"), 200);
+    const board = await env.BOARD.get(page.key);
+    if (!board) return respond(messagePage(page.title, "The board is warming up", "The first search hasn't been uploaded yet. Check back in a few minutes."), 503);
+    return respond(board.replace("</body>", nav(path) + "</body>"), 200);
+  },
+
+  async scheduled(controller, env, ctx) {
+    ctx.waitUntil(startFlightSearch(env));
   },
 };
+
+// Starts .github/workflows/flights.yml through GitHub's API. Needs GH_DISPATCH_TOKEN, a fine-grained token for this
+// repository with "Actions: Read and write" (see the README). Without it, GitHub's own fallback schedule runs it.
+async function startFlightSearch(env) {
+  const token = secret(env, "GH_DISPATCH_TOKEN");
+  const repo = env.GITHUB_REPO || "";
+  if (!token || !/^[\w.-]+\/[\w.-]+$/.test(repo)) {
+    console.log("flight search: GH_DISPATCH_TOKEN or GITHUB_REPO isn't set, so GitHub's own schedule starts it instead");
+    return;
+  }
+  const response = await fetch(`https://api.github.com/repos/${repo}/actions/workflows/flights.yml/dispatches`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+      "User-Agent": "price-board-worker",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ ref: env.GITHUB_BRANCH || "main" }),
+  });
+  if (response.status === 204) console.log("flight search started");
+  else console.log(`flight search: GitHub answered ${response.status}: ${(await response.text()).slice(0, 300)}`);
+}
 
 async function login(request, env) {
   const form = await request.formData();
   const password = String(form.get("password") || "");
+  const next = Object.hasOwn(PAGES, String(form.get("next"))) ? String(form.get("next")) : "/"; // only ever one of our pages
   if (!secret(env, "BOARD_PASSWORD") || !(await sameSecret(password, secret(env, "BOARD_PASSWORD")))) {
     await new Promise((resolve) => setTimeout(resolve, 1000)); // slows down password guessing
-    return redirect("/?failed=1");
+    return redirect(`${next}?failed=1`);
   }
   const expires = String(Math.floor(Date.now() / 1000) + SESSION_DAYS * 86400);
   const cookie = `${SESSION_COOKIE}=${expires}.${await sign(env, expires)}; Path=/; Max-Age=${SESSION_DAYS * 86400}; HttpOnly; Secure; SameSite=Lax`;
-  return redirect("/", cookie);
+  return redirect(next, cookie);
 }
 
 async function hasSession(request, env) {
@@ -81,7 +119,14 @@ function redirect(location, cookie) {
   return new Response(null, { status: 303, headers });
 }
 
-const SIGN_OUT = '<a href="/logout" style="position:fixed;right:12px;bottom:10px;font:12px system-ui,sans-serif;color:#858e9a;text-decoration:none">Sign out</a>';
+// Links between the boards, and sign out, in a small bar in the bottom corner of every page.
+function nav(path) {
+  const style = "color:#858e9a;text-decoration:none";
+  const link = (href, label) => (href === path ? `<b style="color:#858e9a">${label}</b>` : `<a href="${href}" style="${style}">${label}</a>`);
+  return `<nav aria-label="Boards" style="position:fixed;right:12px;bottom:10px;z-index:10;font:12px system-ui,sans-serif;color:#858e9a;` +
+    `background:rgba(128,128,128,.13);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);padding:3px 10px;border-radius:999px">` +
+    `${link("/", "SUV board")} · ${link("/flights", "Flights")} · <a href="/logout" style="${style}">Sign out</a></nav>`;
+}
 
 const PAGE_STYLE = `
   :root { --bg: #f5f6f8; --panel: #fff; --ink: #111418; --muted: #5b6470; --line: #d0d5dd; --accent: #0a58ca; --err: #b3362c; color-scheme: light; }
@@ -99,12 +144,14 @@ const PAGE_STYLE = `
   button { width: 100%; margin-top: 14px; font: inherit; font-weight: 600; padding: 10px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; cursor: pointer; }
   .err { color: var(--err); margin: 10px 0 0; }`;
 
-function loginPage(error) {
+function loginPage(error, path) {
+  const title = PAGES[path].title; // path is always one of PAGES, so it's safe to put in the page
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex"><title>SUV Price Board</title><style>${PAGE_STYLE}</style></head>
-<body><main><h1>SUV Price Board</h1><p>Enter the password to see the board.</p>
+<meta name="robots" content="noindex"><title>${title}</title><style>${PAGE_STYLE}</style></head>
+<body><main><h1>${title}</h1><p>Enter the password to see the board.</p>
 <form method="post" action="/login">
 <input type="text" name="username" value="board" autocomplete="username" hidden>
+<input type="hidden" name="next" value="${path}">
 <label for="password">Password</label>
 <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
 ${error ? `<p class="err" role="alert">${error}</p>` : ""}
@@ -112,8 +159,8 @@ ${error ? `<p class="err" role="alert">${error}</p>` : ""}
 </form></main></body></html>`;
 }
 
-function messagePage(title, text) {
+function messagePage(pageTitle, title, text) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex"><title>SUV Price Board</title><style>${PAGE_STYLE}</style></head>
+<meta name="robots" content="noindex"><title>${pageTitle}</title><style>${PAGE_STYLE}</style></head>
 <body><main><h1>${title}</h1><p>${text}</p></main></body></html>`;
 }

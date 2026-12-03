@@ -1,10 +1,12 @@
 # Generated on each run; in the cloud these live on the website instead (see cloud_sync.py)
 board.html
+flights.html
 *.tmp
 data/
 logs/
 __pycache__/
 config.local.json
+flights.local.json
 
 # Website tooling and secrets
 site/node_modules/

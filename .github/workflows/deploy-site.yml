@@ -21,6 +21,8 @@ jobs:
       CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || secrets.CLOUDFARE_ACCOUNT_ID }}
       BOARD_PASSWORD: ${{ secrets.BOARD_PASSWORD }}
       BOARD_DOMAIN: ${{ vars.BOARD_DOMAIN }}
+      # Optional: lets the site start the flight search on the hour (see the README).
+      GH_DISPATCH_TOKEN: ${{ secrets.GH_DISPATCH_TOKEN }}
     steps:
       - name: Check the settings are in place
         run: |
@@ -59,4 +61,12 @@ jobs:
           printf '%s' "$BOARD_PASSWORD" | npx wrangler secret put BOARD_PASSWORD
           if ! npx wrangler secret list | grep -q SESSION_SECRET; then
             openssl rand -base64 32 | tr -d '\n' | npx wrangler secret put SESSION_SECRET
+          fi
+      - name: Let the site start the hourly flight search
+        working-directory: site
+        run: |
+          if [ -n "$GH_DISPATCH_TOKEN" ]; then
+            printf '%s' "$GH_DISPATCH_TOKEN" | tr -d '[:space:]' | npx wrangler secret put GH_DISPATCH_TOKEN
+          else
+            echo "::notice::No GH_DISPATCH_TOKEN secret, so the flight search runs on GitHub's own schedule, which is often late. See the README."
           fi

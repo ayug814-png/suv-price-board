@@ -1,7 +1,9 @@
-"""Moves the scanner's files to and from the site's Cloudflare KV storage. The GitHub workflows run it:
+"""Moves the scanners' files to and from the site's Cloudflare KV storage. The GitHub workflows run it:
 
     python cloud_sync.py pull             # fetch the listing history the last run left behind
     python cloud_sync.py push             # store the new history and the rebuilt board
+    python cloud_sync.py pull flights     # the same for the flight board (flights.py)
+    python cloud_sync.py push flights
     python cloud_sync.py configure-site   # point site/wrangler.toml at the storage and BOARD_DOMAIN, before deploying
 
 Needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in the environment (and BOARD_DOMAIN for configure-site).
@@ -27,6 +29,11 @@ API = os.environ.get("CLOUDFLARE_API_BASE", "https://api.cloudflare.com/client/v
 # Order matters on push: history first, so the board never shows data the next run can't build on.
 FILES = {"geocache.json": DATA / "geocache.json", "state.json": DATA / "state.json", "board.html": ROOT / "board.html"}
 PULLED = ("state.json", "geocache.json")
+FLIGHT_FILES = {"flights_state.json": DATA / "flights_state.json", "flights.html": ROOT / "flights.html"}
+BOARDS = {  # board: (files in push order, files to pull, where pull notes what it fetched)
+    "cars": (FILES, PULLED, HASHES),
+    "flights": (FLIGHT_FILES, ("flights_state.json",), DATA / ".pulled-flights.json"),
+}
 
 
 def api(method, path, body=None, content_type="application/json"):
@@ -71,29 +78,31 @@ def value_path(namespace, name):
     return f"/storage/kv/namespaces/{namespace}/values/{urllib.parse.quote(name, safe='')}"
 
 
-def pull():
+def pull(board="cars"):
+    files, pulled, hashes_path = BOARDS[board]
     DATA.mkdir(exist_ok=True)
     namespace = namespace_id()
     hashes = {}
-    for name in PULLED:
+    for name in pulled:
         body = api("GET", value_path(namespace, name))
         if body is None:
             if (SEED / name).exists():  # first run: start from the city coordinates already looked up
-                shutil.copyfile(SEED / name, FILES[name])
+                shutil.copyfile(SEED / name, files[name])
                 print(f"{name}: started from seed/{name}")
             else:
                 print(f"{name}: none stored yet (first run)")
             continue
-        FILES[name].write_bytes(body)
+        files[name].write_bytes(body)
         hashes[name] = hashlib.sha256(body).hexdigest()
         print(f"{name}: {len(body):,} bytes")
-    HASHES.write_text(json.dumps(hashes), encoding="utf-8")
+    hashes_path.write_text(json.dumps(hashes), encoding="utf-8")
 
 
-def push():
+def push(board="cars"):
+    files, _, hashes_path = BOARDS[board]
     namespace = namespace_id()
-    pulled = json.loads(HASHES.read_text(encoding="utf-8")) if HASHES.exists() else {}
-    for name, path in FILES.items():
+    pulled = json.loads(hashes_path.read_text(encoding="utf-8")) if hashes_path.exists() else {}
+    for name, path in files.items():
         if not path.exists():
             continue
         body = path.read_bytes()
@@ -102,7 +111,7 @@ def push():
             continue
         api("PUT", value_path(namespace, name), body, "application/octet-stream")
         print(f"{name}: stored {len(body):,} bytes")
-    HASHES.unlink(missing_ok=True)  # the comparison only holds for the run that did the pull
+    hashes_path.unlink(missing_ok=True)  # the comparison only holds for the run that did the pull
 
 
 def configure_site():
@@ -114,12 +123,15 @@ def configure_site():
     routes = (f'routes = [\n  {{ pattern = "{domain}", custom_domain = true }},\n'
               f'  {{ pattern = "www.{domain}", custom_domain = true }},\n]')
     toml = re.sub(r"(?ms)^#? ?routes = \[.*?^#? ?\]", lambda _: routes, toml)
+    if os.environ.get("GITHUB_REPOSITORY"):  # set by GitHub Actions; the Worker starts flights.yml in this repo
+        toml = toml.replace("REPLACE_WITH_REPO", os.environ["GITHUB_REPOSITORY"].strip())
     path.write_text(toml, encoding="utf-8")
     print(f"site will serve https://{domain} (and www.{domain})")
 
 
 if __name__ == "__main__":
     actions = {"pull": pull, "push": push, "configure-site": configure_site}
-    if len(sys.argv) != 2 or sys.argv[1] not in actions:
+    args = sys.argv[1:]
+    if not args or args[0] not in actions or len(args) > 2 or (len(args) == 2 and (args[0] == "configure-site" or args[1] not in BOARDS)):
         sys.exit(__doc__)
-    actions[sys.argv[1]]()
+    actions[args[0]](*args[1:])

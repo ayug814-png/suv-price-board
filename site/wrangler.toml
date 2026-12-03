@@ -14,3 +14,13 @@ workers_dev = false
 [[kv_namespaces]]
 binding = "BOARD"
 id = "REPLACE_WITH_KV_ID"
+
+# The repository whose flight search (.github/workflows/flights.yml) the Worker starts every hour. The Deploy site
+# workflow fills it in; the token is the GH_DISPATCH_TOKEN secret (see the README).
+[vars]
+GITHUB_REPO = "REPLACE_WITH_REPO"
+
+# On the hour, every hour: start the flight search. GitHub's own schedule in flights.yml is only a fallback, because
+# GitHub often starts scheduled runs late or skips them.
+[triggers]
+crons = ["0 * * * *"]
