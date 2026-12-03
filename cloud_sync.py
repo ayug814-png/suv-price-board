@@ -5,6 +5,7 @@
     python cloud_sync.py pull flights     # the same for the flight board (flights.py)
     python cloud_sync.py push flights
     python cloud_sync.py configure-site   # point site/wrangler.toml at the storage and BOARD_DOMAIN, before deploying
+    python cloud_sync.py workers-subdomain   # make sure Cloudflare can run the site's hourly timer, before deploying
 
 Needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in the environment (and BOARD_DOMAIN for configure-site).
 """
@@ -12,6 +13,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import sys
 import time
@@ -129,9 +131,26 @@ def configure_site():
     print(f"site will serve https://{domain} (and www.{domain})")
 
 
+def workers_subdomain():
+    """Cloudflare only runs a Worker's timers (the site starts the hourly flight search with one) on accounts that have a
+    workers.dev subdomain. The dashboard creates it the first time someone opens Workers & Pages, so an account set up
+    only through the API can lack it; register one then. Nothing is served there (wrangler.toml: workers_dev = false)."""
+    try:
+        found = api("GET", "/workers/subdomain")  # None when the account has none (HTTP 404)
+        if found and (json.loads(found).get("result") or {}).get("subdomain"):
+            print("the Cloudflare account has a workers.dev subdomain")
+            return
+        api("PUT", "/workers/subdomain", json.dumps({"subdomain": "board-" + secrets.token_hex(4)}).encode())
+        print("gave the Cloudflare account a workers.dev subdomain, which the site's hourly timer needs "
+              "(the site itself stays on your domain only)")
+    except SystemExit as e:
+        print(f"::warning::Couldn't check the account's workers.dev subdomain ({e}). If the deploy then fails over cron "
+              "schedules, open Workers & Pages once on dash.cloudflare.com (that creates one) and run Deploy site again.")
+
+
 if __name__ == "__main__":
-    actions = {"pull": pull, "push": push, "configure-site": configure_site}
+    actions = {"pull": pull, "push": push, "configure-site": configure_site, "workers-subdomain": workers_subdomain}
     args = sys.argv[1:]
-    if not args or args[0] not in actions or len(args) > 2 or (len(args) == 2 and (args[0] == "configure-site" or args[1] not in BOARDS)):
+    if not args or args[0] not in actions or len(args) > 2 or (len(args) == 2 and (args[0] not in ("pull", "push") or args[1] not in BOARDS)):
         sys.exit(__doc__)
     actions[args[0]](*args[1:])

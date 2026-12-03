@@ -49,6 +49,9 @@ jobs:
           node-version: 22
       - name: Point the site at its storage and your domain
         run: python cloud_sync.py configure-site
+      - name: Make sure Cloudflare can run the site's hourly timer
+        # Cloudflare runs Worker timers only on accounts with a workers.dev subdomain; this registers one if it's missing.
+        run: python cloud_sync.py workers-subdomain
       - name: Install Wrangler
         working-directory: site
         run: npm ci --no-audit --no-fund

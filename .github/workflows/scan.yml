@@ -1,9 +1,8 @@
 name: Scan listings
 
+# The SUV board is switched off: the site shows the flight board instead, so this no longer runs on a schedule (it
+# ran every 15 minutes: cron "7,22,37,52 * * * *"). Run it by hand to scan anyway; the site doesn't show the result.
 on:
-  schedule:
-    - cron: "7,22,37,52 * * * *"  # every 15 minutes, off the top of the hour when GitHub is busiest
-    - cron: "41 5 * * 1"          # weekly keep-alive: GitHub pauses schedules in quiet public repos after 60 days
   workflow_dispatch:
 
 concurrency:
@@ -12,11 +11,9 @@ concurrency:
 
 permissions:
   contents: read
-  actions: write
 
 jobs:
   check:
-    if: github.event.schedule != '41 5 * * 1'
     runs-on: ubuntu-latest
     outputs:
       ready: ${{ steps.check.outputs.ready }}
@@ -53,13 +50,3 @@ jobs:
         run: python run.py
       - name: Publish the board
         run: python cloud_sync.py push
-
-  keepalive:
-    if: github.event.schedule == '41 5 * * 1'
-    runs-on: ubuntu-latest
-    steps:
-      - run: |
-          gh workflow enable scan.yml --repo "$GITHUB_REPOSITORY"
-          gh workflow enable flights.yml --repo "$GITHUB_REPOSITORY"
-        env:
-          GH_TOKEN: ${{ github.token }}
