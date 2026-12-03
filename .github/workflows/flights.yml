@@ -1,6 +1,6 @@
 name: Flight search
 
-# Finds the cheapest round trips on the flight board's route month by month and publishes the board (your domain).
+# Finds the cheapest round trips on the flight board's route for every departure day and publishes the board (your domain).
 # The site starts this at the top of every hour (needs the GH_DISPATCH_TOKEN secret, see the README). GitHub's own
 # schedule below is only a fallback, since GitHub often starts scheduled runs late or skips them; there's one search
 # per clock hour, so a run in an hour that already had one does nothing.

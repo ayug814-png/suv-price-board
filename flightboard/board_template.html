@@ -52,6 +52,35 @@
   .summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin: 4px 0 14px; }
   .summary h2 { font-size: 19px; margin: 0; }
   .summary .note { color: var(--muted); font-size: 13.5px; }
+  /* the month's calendar: every day a trip can leave, with that day's lowest round-trip price */
+  .cal { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px 12px; margin-bottom: 20px; }
+  .calhead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin-bottom: 12px; }
+  .calhead h2 { font-size: 19px; margin: 0; }
+  .calhead .note { color: var(--muted); font-size: 13.5px; }
+  .grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; max-width: 880px; }
+  .wd { font-size: 12px; font-weight: 650; color: var(--muted); padding: 0 0 2px 2px; }
+  .dc { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; min-height: 60px; min-width: 0;
+        display: flex; flex-direction: column; justify-content: space-between; align-items: flex-start; text-align: left; cursor: pointer; }
+  .dc:hover { border-color: var(--line-strong); }
+  .dc .dn { font-size: 12.5px; font-weight: 650; color: var(--muted); }
+  .dc .dp { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .dc .dp .short { display: none; }
+  .dc.est .dp { color: var(--faint); font-weight: 500; font-style: italic; }
+  .dc.none .dp { color: var(--faint); font-weight: 500; }
+  .dc.good .dp { color: var(--best-ink); }
+  .dc.low { background: var(--best-bg); border-color: var(--best-ink); }
+  .dc.low .dn, .dc.low .dp { color: var(--best-ink); }
+  .dc.off { background: transparent; border-color: transparent; cursor: default; }
+  .dc.off .dn { color: var(--faint); font-weight: 500; }
+  .dc[aria-pressed="true"] { background: var(--chip-on); border-color: var(--chip-on); }
+  .dc[aria-pressed="true"] .dn, .dc[aria-pressed="true"] .dp { color: var(--chip-on-ink); }
+  .dc:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+  .legend { margin: 10px 0 0; color: var(--muted); font-size: 12.5px; display: flex; flex-wrap: wrap; gap: 2px 14px; }
+  .legend .sw { display: inline-block; width: 11px; height: 11px; border-radius: 3px; background: var(--best-bg); border: 1px solid var(--best-ink); vertical-align: -1px; margin-right: 5px; }
+  .legend i { color: var(--faint); }
+  @media (max-width: 640px) { .legend .tilde { display: none; } }
+  .fares { margin: -6px 0 14px; color: var(--muted); font-size: 13.5px; }
+  .fares a { white-space: nowrap; }
   .chg { font-weight: 650; }
   .chg.down { color: var(--down); }
   .chg.up { color: var(--up); }
@@ -113,8 +142,6 @@
   .seller.cheap { border-color: var(--best-ink); }
   .sellers .checked { margin-left: auto; }
   .fine { color: var(--faint); font-size: 12px; }
-  .also { margin: 16px 0 0; color: var(--muted); font-size: 13.5px; }
-  .also a { white-space: nowrap; }
   .nores { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 36px 16px; text-align: center; color: var(--muted); }
 
   footer { margin-top: 22px; color: var(--muted); font-size: 13.5px; }
@@ -136,6 +163,17 @@
     .big { font-size: 27px; }
     .route .time { font-size: 16.5px; }
     .route .place { font-size: 15px; }
+    .cal { padding: 12px 10px 10px; }
+    .grid { gap: 4px; }
+    .wd { font-size: 11px; padding-left: 1px; }
+    .dc { padding: 5px 4px 4px; min-height: 50px; border-radius: 7px; }
+    .dc .dn { font-size: 11.5px; }
+    .dc .dp { font-size: 12px; letter-spacing: -0.02em; }
+    .dc .dp .cur, .dc .dp .full, .dc .dp .tilde { display: none; }
+    .dc .dp .short { display: inline; }
+  }
+  @media (max-width: 359px) {
+    .dc .dp { font-size: 10.5px; }
   }
 </style>
 </head>
@@ -153,10 +191,15 @@
   </header>
   <div class="banner" id="stale" hidden></div>
   <div class="months" id="months" role="tablist" aria-label="Departure month"></div>
-  <section id="panel" role="tabpanel" aria-live="polite">
+  <section class="cal" id="cal" role="tabpanel">
+    <div class="calhead"><h2 id="mtitle"></h2><span class="note" id="mnote"></span></div>
+    <div class="grid" id="grid" role="group" aria-label="Departure day"></div>
+    <p class="legend" id="legend"></p>
+  </section>
+  <section id="panel" aria-live="polite">
     <div class="summary" id="summary"></div>
+    <p class="fares" id="fares" hidden></p>
     <ol class="flights" id="flights"></ol>
-    <p class="also" id="also" hidden></p>
   </section>
   <footer>
     <details>
@@ -191,65 +234,180 @@ const D = /*__FLIGHT_DATA__*/null;
   const utcMonth = new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
   const utcMonthShort = new Intl.DateTimeFormat("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
   const utcShort = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+  const utcDayYear = new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+  const utcDayLong = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
+  const num = new Intl.NumberFormat("en-CA", { maximumFractionDigits: 0 });
   const local = (s) => { const [d, t = "00:00"] = s.split("T"); const [y, m, dd] = d.split("-").map(Number); const [h, mi] = t.split(":").map(Number); return new Date(Date.UTC(y, m - 1, dd, h, mi)); };
   const dayDiff = (a, b) => Math.round((local(b.slice(0, 10)) - local(a.slice(0, 10))) / 86400000);
   const dur = (min) => (min == null ? "" : Math.floor(min / 60) + "h" + (min % 60 ? " " + (min % 60) + "m" : ""));
   // 10230 minutes -> "7 days 2 h"
   const days = (min) => { let d = Math.floor(min / 1440), h = Math.round((min % 1440) / 60); if (h === 24) { d += 1; h = 0; }
     return (d ? d + (d === 1 ? " day" : " days") : "") + (h ? (d ? " " : "") + h + " h" : d ? "" : "0 h"); };
-  // "2027-02-03", "2027-02-12" -> "Feb 3–12"; across months "Feb 26 – Mar 7"
-  const span = (a, b) => (a.slice(0, 7) === b.slice(0, 7) ? utcShort.format(local(a)) + "–" + Number(b.slice(8, 10)) : utcShort.format(local(a)) + " – " + utcShort.format(local(b)));
   const stays = () => (D.stay[0] === D.stay[1] ? D.stay[0] : D.stay[0] + " to " + D.stay[1]);
   const place = (code) => (D.places[code] || {});
   const city = (code) => place(code).city || (code === D.route.from.code ? D.route.from.city : code === D.route.to.code ? D.route.to.city : "") || place(code).airport || code;
   const airline = (code) => D.airlines[code] || code;
   const ago = (stamp) => { const m = (Date.now() - Date.parse(stamp)) / 60000; return m < 1 ? "just now" : m < 90 ? Math.round(m) + " min ago" : m < 2880 ? Math.round(m / 60) + " h ago" : Math.round(m / 1440) + " days ago"; };
 
+  // ---- Google Flights links, made here from the flights (written out, they would double the page's size). The "tfs"
+  // parameter is a small protobuf message, base64url-encoded, exactly as flightboard/google.py makes it.
+  const utf8 = new TextEncoder();
+  const pbVarint = (n) => { const out = []; for (;;) { const b = n & 0x7f; n = Math.floor(n / 128); if (!n) { out.push(b); return out; } out.push(b | 0x80); } };
+  const pbField = (no, bytes) => [...pbVarint((no << 3) | 2), ...pbVarint(bytes.length), ...bytes];
+  const pbText = (no, s) => pbField(no, [...utf8.encode(s)]);
+  const pbInt = (no, v) => [...pbVarint(no << 3), ...pbVarint(v)];
+  const tfsLeg = (date, from, to, segs) => [...pbText(2, date),
+    ...segs.flatMap((s) => pbField(4, [...pbText(1, s.from), ...pbText(2, s.dep.slice(0, 10)), ...pbText(3, s.to), ...pbText(5, s.airline), ...pbText(6, s.number)])),
+    ...pbField(13, pbText(2, from)), ...pbField(14, pbText(2, to))];
+  // One adult, economy, round trip; with the flights given, those exact flights.
+  function flightsUrl(page, date, backDate, out = [], back = []) {
+    const a = D.route.from.code, b = D.route.to.code;
+    const bytes = [...pbField(3, tfsLeg(date, a, b, out)), ...pbField(3, tfsLeg(backDate, b, a, back)), ...pbInt(8, 1), ...pbInt(9, 1), ...pbInt(19, 1)];
+    const tfs = btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    return `https://www.google.com/travel/flights${page}?tfs=${tfs}&hl=en&gl=CA&curr=CAD`;
+  }
+  // Google Flights' booking page for one exact round trip: every seller's price, each with a button through to them.
+  const bookingUrl = (f) => flightsUrl("/booking", f.out.segments[0].dep.slice(0, 10), f.back.segments[0].dep.slice(0, 10), f.out.segments, f.back.segments);
+  // Google Flights' results for a pair of dates.
+  const searchUrl = (day, back) => flightsUrl("", day, back);
+
+  // ---- the data: render.py packs each flight segment as a list and lists each day's flights one way only once
+  const SEG = ["from", "to", "dep", "arr", "minutes", "airline", "number", "operator", "aircraft"];
   const months = D.months;
-  const lows = months.map((m) => (m.flights[0] ? m.flights[0].price : null));
-  const lowest = Math.min(...lows.filter((p) => p != null));
-  const cheapest = (i) => lows[i] != null && lows[i] === lowest; // every month tied for the lowest fare
+  const byDate = new Map(); // "2027-01-14" -> that day
+  for (const m of months) {
+    for (const d of m.days) {
+      const legs = d.legs.map(([minutes, segs]) => ({ minutes, segments: segs.map((a) => Object.fromEntries(SEG.map((k, i) => [k, a[i]]))) }));
+      d.trips = d.trips.map((t) => ({ ...t, out: legs[t.out], back: legs[t.back] }));
+      d.low = d.trips.length ? d.trips[0].price : null; // the cheapest checked round trip
+      d.est = d.fares.length ? Math.min(...d.fares.map((x) => x[1])) : null; // Google's calendar fare, any seller
+      byDate.set(d.day, d);
+    }
+    const lows = m.days.map((d) => d.low).filter((p) => p != null);
+    m.low = lows.length ? Math.min(...lows) : null;
+  }
+  const lowest = Math.min(...months.map((m) => m.low).filter((p) => p != null));
+  const cheapest = (m) => m.low != null && m.low === lowest; // every month tied for the lowest fare
+  // The day a month opens on: its cheapest checked day, else its cheapest calendar fare, else its first day.
+  function bestDay(m) {
+    let best = null;
+    for (const d of m.days) {
+      const k = d.low != null ? [0, d.low] : d.est != null ? [1, d.est] : [2, 0];
+      if (!best || k[0] < best.k[0] || (k[0] === best.k[0] && k[1] < best.k[1])) best = { k, day: d.day };
+    }
+    return best ? best.day : null;
+  }
   let S = (() => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; } })();
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
-  const fromHash = () => { const h = decodeURIComponent(location.hash.slice(1)); return months.some((m) => m.month === h) ? h : null; };
-  let current = fromHash() || (months.some((m) => m.month === S.month) ? S.month : months[0].month);
+  // "#2027-01-14" opens that day, "#2027-01" that month on its cheapest day.
+  const fromHash = () => {
+    const h = decodeURIComponent(location.hash.slice(1));
+    if (byDate.has(h)) return { month: h.slice(0, 7), day: h };
+    const m = months.find((x) => x.month === h);
+    return m ? { month: m.month, day: bestDay(m) } : null;
+  };
+  const opening = months.find((m) => m.days.length) || months[0];
+  let current = fromHash() || (byDate.has(S.day) ? { month: S.day.slice(0, 7), day: S.day } : { month: opening.month, day: bestDay(opening) });
 
   function renderTabs() {
-    $("#months").innerHTML = months.map((m, i) => {
-      const low = lows[i];
+    $("#months").innerHTML = months.map((m) => {
       const label = utcMonthShort.format(local(m.month + "-01"));
-      return `<button class="month${cheapest(i) ? " cheapest" : ""}" role="tab" id="tab-${m.month}" data-month="${m.month}"
-        aria-selected="${m.month === current}" tabindex="${m.month === current ? 0 : -1}" aria-controls="panel"
-        title="${cheapest(i) ? "Lowest round-trip fare of all months" : low == null && m.settled && !m.pairs_priced ? "Airlines haven't published fares this far out yet" : ""}">
+      const sold = m.days.length > 0;
+      const text = m.low != null ? fmtPrice(m.low) : !sold ? "not on sale" : m.days.some((d) => d.est != null) ? "checking…" : "no fares";
+      return `<button class="month${cheapest(m) ? " cheapest" : ""}" role="tab" id="tab-${m.month}" data-month="${m.month}"
+        aria-selected="${m.month === current.month}" tabindex="${m.month === current.month ? 0 : -1}" aria-controls="cal"
+        title="${cheapest(m) ? "Lowest round-trip fare of all months" : !sold ? "Airlines haven't published fares this far out yet" : ""}">
         <span class="m">${esc(label)}</span>
-        <span class="p${low == null ? " none" : ""}">${low != null ? fmtPrice(low) : m.settled && !m.pairs_priced ? "no fares" : "checking…"}</span></button>`;
+        <span class="p${m.low == null ? " none" : ""}">${text}</span></button>`;
     }).join("");
   }
 
+  // A price in a calendar cell: "$1,506", on phones "1,506" (and "12.9k" for five figures).
+  const cellPrice = (p) => `<span class="cur">$</span>` + (p < 10000 ? num.format(p) : `<span class="full">${num.format(p)}</span><span class="short">${(p / 1000).toFixed(1)}k</span>`);
+
   function renderMonth() {
-    const m = months.find((x) => x.month === current);
-    $("#panel").setAttribute("aria-labelledby", "tab-" + m.month);
-    const name = utcMonth.format(local(m.month + "-01"));
+    const m = months.find((x) => x.month === current.month);
+    $("#cal").setAttribute("aria-labelledby", "tab-" + m.month);
+    const [y, mo] = m.month.split("-").map(Number);
+    const lead = new Date(Date.UTC(y, mo - 1, 1)).getUTCDay(); // the weekday of the 1st, Sunday first
+    const count = new Date(Date.UTC(y, mo, 0)).getUTCDate();
+    const byDay = new Map(m.days.map((d) => [d.day, d]));
+    const cells = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((w) => `<div class="wd" aria-hidden="true">${w}</div>`);
+    for (let i = 0; i < lead; i++) cells.push('<div aria-hidden="true"></div>');
+    for (let n = 1; n <= count; n++) {
+      const day = `${m.month}-${String(n).padStart(2, "0")}`;
+      const d = byDay.get(day);
+      const name = utcDayLong.format(local(day));
+      if (!d) {
+        const past = D.days ? day < D.days[0] : m.days.length && day < m.days[0].day;
+        cells.push(`<button class="dc off" disabled aria-label="${esc(name)}: ${past ? "past" : "not on sale yet"}"><span class="dn">${n}</span></button>`);
+        continue;
+      }
+      let cls = "dc", price, label;
+      if (d.low != null) {
+        price = cellPrice(d.low);
+        cls += d.low === m.low ? " low" : d.low <= m.low * 1.05 ? " good" : "";
+        label = `${name}: round trips from ${fmtPrice(d.low)}`;
+      } else if (d.est != null) {
+        cls += " est";
+        price = '<span class="tilde">~</span>' + cellPrice(d.est);
+        label = `${name}: not searched yet; Google's calendar shows from ${fmtPrice(d.est)}`;
+      } else {
+        cls += " none";
+        price = "–";
+        label = `${name}: no fares`;
+      }
+      const on = day === current.day;
+      cells.push(`<button class="${cls}" data-day="${day}" aria-pressed="${on}" tabindex="${on ? 0 : -1}" aria-label="${esc(label)}"><span class="dn">${n}</span><span class="dp">${price}</span></button>`);
+    }
+    $("#grid").innerHTML = cells.join("");
+
+    $("#mtitle").textContent = "Leaving in " + utcMonth.format(local(m.month + "-01"));
     const parts = [];
-    if (m.flights.length) {
-      parts.push(`Cheapest round trip <b>${fmtPrice(m.flights[0].price)}</b>`);
-      if (m.low_day_ago != null && m.low_day_ago !== m.flights[0].price) {
-        const d = m.flights[0].price - m.low_day_ago;
+    if (m.low != null) {
+      const best = m.days.find((d) => d.low === m.low);
+      parts.push(`Cheapest round trip <b>${fmtPrice(m.low)}</b>, leaving ${esc(utcDay.format(local(best.day)))}`);
+      if (m.low_day_ago != null && m.low_day_ago !== m.low) {
+        const d = m.low - m.low_day_ago;
         parts.push(`<span class="chg ${d < 0 ? "down" : "up"}">${d < 0 ? "↓" : "↑"} ${fmtPrice(Math.abs(d))} since yesterday</span>`);
       }
     }
-    if (m.pairs_priced) parts.push(`${m.pairs_priced} pairs of dates compared, the ${m.pairs_open === 1 ? "cheapest" : m.pairs_open + " cheapest"} searched flight by flight`);
-    if (!m.settled) parts.push("still checking more fares; the next hourly search continues");
-    $("#summary").innerHTML = `<h2>Leaving in ${esc(name)}</h2><span class="note">${parts.join(" · ")}</span>`;
-    const also = $("#also");
-    also.hidden = !(m.also && m.also.length);
-    if (!also.hidden) {
-      also.innerHTML = `Google's fare calendar also shows ${fmtPrice(m.flights[m.flights.length - 1].price)} or less for ${m.also.length} more pair${m.also.length > 1 ? "s" : ""} of dates (not checked one by one): ` +
-        m.also.map((a) => `<a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(span(a.out, a.back))} ${fmtPrice(a.price)}</a>`).join(" · ");
+    if (m.days.length) {
+      const done = m.days.filter((d) => d.trips.length >= D.per || d.settled).length;
+      parts.push(done === m.days.length ? `all ${m.days.length} days searched` : `${done} of ${m.days.length} days searched so far; the hourly searches fill in the rest`);
     }
-    $("#flights").innerHTML = m.flights.length
-      ? m.flights.map((f, i) => card(f, i)).join("")
-      : `<li class="nores">${m.pairs_priced ? "No round trips from trusted sellers found for this month yet. The hourly search keeps looking." : "Airlines haven't published fares this far out yet, or the first search hasn't reached this month."}</li>`;
+    $("#mnote").innerHTML = parts.join(" · ");
+    $("#legend").innerHTML = m.days.length
+      ? `<span>Each day: the cheapest round trip leaving that day, CAD with taxes</span><span><span class="sw"></span>the month's cheapest days</span><span><i><span class="tilde">~</span>grey</i>: Google's calendar fare, not searched flight by flight yet</span>`
+      : "<span>Airlines haven't published fares this far out yet; days open up as the booking window moves forward.</span>";
+  }
+
+  function renderDay() {
+    const d = current.day && byDate.get(current.day);
+    const fares = $("#fares");
+    $("#panel").setAttribute("aria-label", d ? "Round trips leaving " + utcDayLong.format(local(d.day)) : "Round trips");
+    if (!d) {
+      $("#summary").innerHTML = "";
+      fares.hidden = true;
+      const m = months.find((x) => x.month === current.month);
+      $("#flights").innerHTML = `<li class="nores">${m.days.length ? "Pick a day in the calendar." : "Airlines haven't published fares this far out yet."}</li>`;
+      return;
+    }
+    const parts = [];
+    if (d.trips.length) {
+      parts.push(d.trips.length >= D.per ? `The ${d.trips.length} cheapest round trips, back ${stays()} days later`
+        : `${d.trips.length === 1 ? "The only round trip" : `The ${d.trips.length} round trips`} from trusted sellers found so far`);
+    }
+    if (!d.settled && d.trips.length) parts.push("still checking more fares; the next hourly search continues");
+    $("#summary").innerHTML = `<h2>Leaving ${esc(utcDayYear.format(local(d.day)))}</h2><span class="note">${parts.join(" · ")}</span>`;
+    fares.hidden = !d.fares.length;
+    if (d.fares.length) {
+      fares.innerHTML = "Google's lowest fare for each return date (any seller, a guide): " + d.fares.map(([back, price]) =>
+        `<a href="${esc(searchUrl(d.day, back))}" target="_blank" rel="noopener">back ${esc(utcDay.format(local(back)))} ${fmtPrice(price)}</a>`).join(" · ");
+    }
+    $("#flights").innerHTML = d.trips.length
+      ? d.trips.map((f, i) => card(f, i)).join("")
+      : `<li class="nores">${!d.fares.length ? "Google's fare calendar has no round trips leaving this day." : d.settled ? "No round trips from trusted sellers found for this day." : "Not searched flight by flight yet. The hourly searches get to every day, the cheapest first; Google's calendar fares for this day are above."}</li>`;
   }
 
   function card(f, i) {
@@ -264,7 +422,8 @@ const D = /*__FLIGHT_DATA__*/null;
       tags.push(`<span class="tag ${d < 0 ? "down" : "up"}" title="Was ${fmtPrice(f.was)} ${esc(ago(f.changed))}">${d < 0 ? "↓" : "↑"} ${fmtPrice(Math.abs(d))}</span>`);
     }
     const two = best.tickets; // a round trip sold as two tickets, one each way
-    const sellers = f.offers.map((o, k) => `<a class="seller${k === 0 ? " cheap" : ""}" href="${esc(f.url)}" target="_blank" rel="noopener"
+    const url = bookingUrl(f);
+    const sellers = f.offers.map((o, k) => `<a class="seller${k === 0 ? " cheap" : ""}" href="${esc(url)}" target="_blank" rel="noopener"
         title="${o.tickets ? `Two tickets: ${esc(o.tickets[0].name)} ${fmtPrice(o.tickets[0].price)} for the flights there, ${esc(o.tickets[1].name)} ${fmtPrice(o.tickets[1].price)} for the flights back. Opens Google Flights' booking page for this round trip, with a button for each` : `Opens Google Flights' booking page for this exact round trip, where ${esc(o.name)} has a button to continue to its own site`}">
         ${esc(o.name)} <span class="sp">${fmtPrice(o.price)}</span></a>`).join("");
     const by = two
@@ -281,7 +440,7 @@ const D = /*__FLIGHT_DATA__*/null;
       <div class="fhead">
         <span class="rank">#${i + 1}</span>
         <div>
-          <a class="big" href="${esc(f.url)}" target="_blank" rel="noopener">${fmtPrice(f.price)}<span class="cur">CAD</span></a>
+          <a class="big" href="${esc(url)}" target="_blank" rel="noopener">${fmtPrice(f.price)}<span class="cur">CAD</span></a>
           <div class="incl">Round trip · taxes &amp; fees included</div>
           <div class="by">${by}</div>
           ${tags.length ? `<div class="tags">${tags.join("")}</div>` : ""}
@@ -345,37 +504,47 @@ const D = /*__FLIGHT_DATA__*/null;
     return `<li class="leg">✈ ${bits.join(" · ")}</li>`;
   }
 
-  function select(month, focus) {
+  // Shows a month's calendar and one of its days (day null: a month with no bookable days).
+  function show(month, day, how = {}) {
     if (!months.some((m) => m.month === month)) return;
-    current = month;
-    S.month = month;
-    save();
-    if (location.hash.slice(1) !== month) history.replaceState(null, "", "#" + month);
+    if (day && !byDate.has(day)) day = null;
+    const redraw = month !== current.month || !$("#grid").children.length;
+    current = { month, day };
+    if (day) { S.day = day; save(); }
+    const hash = day || month;
+    if (location.hash.slice(1) !== hash) history.replaceState(null, "", "#" + hash);
     document.querySelectorAll(".month").forEach((b) => {
       const on = b.dataset.month === month;
       b.setAttribute("aria-selected", on);
       b.tabIndex = on ? 0 : -1;
-      if (on && focus) b.focus();
+      if (on && how.focusTab) b.focus();
       if (on) b.scrollIntoView({ block: "nearest", inline: "nearest" });
     });
-    renderMonth();
+    if (redraw) renderMonth();
+    else document.querySelectorAll(".dc[data-day]").forEach((b) => { const on = b.dataset.day === day; b.setAttribute("aria-pressed", on); b.tabIndex = on ? 0 : -1; });
+    if (how.focusDay && day) { const b = document.querySelector(`.dc[data-day="${day}"]`); if (b) b.focus(); }
+    renderDay();
+    // On a phone the trips start below the calendar: bring them into view after a tap.
+    if (how.scroll && $("#panel").getBoundingClientRect().top > window.innerHeight * 0.75) $("#panel").scrollIntoView({ behavior: "smooth", block: "start" });
   }
+  const showMonth = (m, how) => show(m.month, bestDay(m), how);
 
   function renderStatic() {
     $("#title").textContent = `${D.route.from.city} ⇄ ${D.route.to.city} round trips`;
     document.title = `${D.route.from.city} to ${D.route.to.city} round trips`;
-    $("#sub").innerHTML = `The ${D.per} cheapest round trips for one adult in economy, by the month you leave: from ${esc(D.route.from.city)} (${esc(D.route.from.code)}) to ${esc(D.route.to.city)} (${esc(D.route.to.code)}), flying back ${stays()} days later.
-      Sold by the airline or a trusted travel site as one ticket, or one ticket each way, so you never collect your bags and check in again at a layover. Prices are the full round-trip total in Canadian dollars (CAD), taxes and fees included, and link to where you can buy them.`;
+    $("#sub").innerHTML = `The ${D.per} cheapest round trips for every day you could leave: ${esc(D.route.from.city)} (${esc(D.route.from.code)}) to ${esc(D.route.to.city)} (${esc(D.route.to.code)}) and back ${stays()} days later, one adult in economy.
+      Each is one ticket, or one ticket each way, from the airline or a trusted travel site, so you never check in again at a layover. Prices are the round-trip total in Canadian dollars (CAD), taxes and fees included, and link to where you can buy.`;
     const rules = [
       ["Where the fares come from", "Google Flights, which lists the airline's own price and travel sites such as Expedia, CheapOair, FlightHub and JustFly whenever they sell the trip. Those sites block automated searches, so they can't be read directly; they appear whenever Google lists them."],
       ["Tickets", "One ticket for the whole round trip, or two tickets, one for each way (Google's \u201cseparate tickets\u201d): each way is still a single ticket with your bags checked through. A two-ticket trip shows both tickets' prices."],
       ["What's left out", "Self-transfer trips (separate tickets within one way, where you collect your bags and check in again), layovers that change airports, layovers that switch to a domestic flight in a country you're only passing through (landing in Shanghai to fly on to Kunming means going through Chinese immigration and checking bags in again), on the way there or back, and fares only offered by smaller agencies (they're named in small print under the trip)."],
-      ["How the ten are picked", `Google's fare calendar gives the lowest round-trip fare for every pair of dates: leaving on each day of the month and flying back ${stays()} days later. The cheapest pairs are opened, then their cheapest flights there and the flights back that go with them, and the cheapest round trips are checked one by one with the booking sites. A month is done when nothing unchecked could beat its tenth fare.`],
-      ["How often", "A search starts every hour on the hour. Each month's two cheapest pairs of dates are re-checked every hour, others every few hours, and any pair whose fare drops right away."],
+      ["How each day's trips are picked", `Google's fare calendar gives the lowest round-trip fare for every pair of dates: leaving on each day and flying back ${stays()} days later. For each day, the cheapest pairs are opened, then their cheapest flights there and the flights back that go with them, and the cheapest round trips are checked one by one with the booking sites. A day is done when nothing unchecked could beat its ${D.per === 4 ? "fourth" : D.per + "th"} fare.`],
+      ["The calendar", `Each day shows the cheapest round trip leaving that day, checked with the sellers; the month's cheapest days are green. A grey ~price is Google's calendar fare for a day that hasn't been searched flight by flight yet (any seller, so it can be lower than what a trusted seller charges).`],
+      ["How often", "A search starts every hour on the hour. Each month's two cheapest pairs of dates are re-checked every hour, other days once a day, and any pair of dates as soon as its fare moves. Filling in every day of the year takes the first several hourly searches (about half a day); the months fill in side by side, the cheapest days first."],
       ["Prices", "The total for both flights in Canadian dollars (CAD), with all taxes and fees included, for one adult in economy: Google Flights is searched in Canadian dollars and its prices are what the seller charges. Fares change quickly, and checked bags or seat choice can cost extra on some fares (the fare name is shown under the price); the seller's checkout shows the final price before you pay."],
       ["Changing planes in the U.S.", (PRECLEAR.has(D.route.from.code) ? `Going, U.S. customs is done in ${esc(D.route.from.city)} before you board (U.S. preclearance). ` : "") +
         "Coming home through a U.S. airport, you clear U.S. customs there: pick up your bags, drop them off again and go through security again, even on one ticket. Those layovers are flagged."],
-      ["Links", "A price opens Google Flights' booking page for that exact round trip, which lists every seller with a button to their site (for a two-ticket trip, one for each ticket). The dates under a month open Google Flights' results for those two days."],
+      ["Links", "A price opens Google Flights' booking page for that exact round trip, which lists every seller with a button to their site (for a two-ticket trip, one for each ticket). The return dates under a day open Google Flights' results for those two days."],
     ];
     $("#rules").innerHTML = rules.map(([t, d]) => `<dt>${esc(t)}</dt><dd>${d}</dd>`).join("");
     const foot = [];
@@ -409,20 +578,35 @@ const D = /*__FLIGHT_DATA__*/null;
 
   $("#months").addEventListener("click", (e) => {
     const b = e.target.closest(".month");
-    if (b) select(b.dataset.month);
+    if (b && b.dataset.month !== current.month) showMonth(months.find((m) => m.month === b.dataset.month));
   });
   $("#months").addEventListener("keydown", (e) => {
-    const i = months.findIndex((m) => m.month === current);
+    const i = months.findIndex((m) => m.month === current.month);
     const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: months.length - 1 }[e.key];
     if (to == null || to < 0 || to >= months.length) return;
     e.preventDefault();
-    select(months[to].month, true);
+    showMonth(months[to], { focusTab: true });
   });
-  window.addEventListener("hashchange", () => { const h = fromHash(); if (h && h !== current) select(h); });
+  $("#grid").addEventListener("click", (e) => {
+    const b = e.target.closest(".dc[data-day]");
+    if (b) show(current.month, b.dataset.day, { scroll: true });
+  });
+  // Arrow keys move a day or a week, into the next month too.
+  $("#grid").addEventListener("keydown", (e) => {
+    const step = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: 7, ArrowUp: -7 }[e.key];
+    if (step == null || !current.day) return;
+    e.preventDefault();
+    const to = new Date(local(current.day).getTime() + step * 86400000).toISOString().slice(0, 10);
+    if (byDate.has(to)) show(to.slice(0, 7), to, { focusDay: true });
+  });
+  window.addEventListener("hashchange", () => {
+    const h = fromHash();
+    if (h && (h.month !== current.month || h.day !== current.day)) show(h.month, h.day);
+  });
 
   renderStatic();
   renderTabs();
-  select(current);
+  show(current.month, current.day);
   tick();
   setInterval(tick, 1000);
   scheduleReload();

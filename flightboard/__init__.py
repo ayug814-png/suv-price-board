@@ -1,1 +1,1 @@
-"""Flight board: the cheapest single-ticket flights on one route, month by month (see flights.py)."""
+"""Flight board: the cheapest round trips on one route for every departure day of the next 12 months (see flights.py)."""
