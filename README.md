@@ -1,14 +1,16 @@
 # Flight Board
 
-The website (your domain, behind a password) lists the **10 cheapest round trips on one route for each of the next 12
-months**: leave in that month and fly back 8 to 10 days later (`stay_days` in `flights.json`), economy, one adult.
-Prices are the round-trip total in Canadian dollars with all taxes and fees included. Pick a month at the top and the
-list switches at once. A new search starts every hour.
+The website (your domain, behind a password) lists the **4 cheapest round trips on one route for every day you could
+leave in the next 12 months**: leave that day and fly back 8 to 10 days later (`stay_days` in `flights.json`), economy,
+one adult. Prices are the round-trip total in Canadian dollars with all taxes and fees included. Pick a month at the
+top: a calendar shows every day with its cheapest round trip (the month's cheapest days in green); tap a day to see its
+round trips. A new search starts every hour.
 
 Each round trip shows both ways, there and back: the departure, every layover (city, airport and how long), the
 arrival, the total time and time in the air, and the flight numbers. It also shows the trip's length, the time on the
 ground at the destination, and every trusted seller's price. Each price links to Google Flights' booking page for that
-exact round trip, which lists the airline and each travel site with a button through to them.
+exact round trip, which lists the airline and each travel site with a button through to them. Each day also shows
+Google's lowest calendar fare for each return date (any seller), linked to Google Flights' results for those dates.
 
 - **The route** is set in `flights.json` (`from` and `to`). To keep it out of this public repository and its public
   run logs, delete those two lines and add a repository secret `FLIGHT_ROUTE` instead (*Settings* → *Secrets and
@@ -32,14 +34,17 @@ exact round trip, which lists the airline and each travel site with a button thr
   in Canadian dollars and always shows the total). Checked bags and seat choice can cost extra on some fares; the fare
   name is shown under each price.
 - **How often:** a search starts every hour on the hour and takes 5 to 40 minutes. It re-checks each month's two cheapest
-  pairs of dates every hour, other pairs every few hours, and any pair whose fare drops at once. How it decides what to
-  check is described at the top of `flightboard/scan.py`.
+  pairs of dates every hour, other days once a day, and any pair of dates as soon as its calendar fare moves. Filling in
+  every day of 12 months takes about 2,500 Google requests, so the first full fill takes several hourly searches (the
+  months fill side by side, cheapest days first); until then a day not searched yet shows Google's calendar fare in
+  grey. How it decides what to check is described at the top of `flightboard/scan.py`.
 - **U.S. connections** are kept but flagged: going, U.S. customs is done at Toronto Pearson before boarding; coming home
   through a U.S. airport means U.S. customs there (bags off and on again) and security again, even on one ticket.
 - **Badges:** NEW (made the board in the last day) and price moves since the flight was last seen. Each month also shows
   how its cheapest fare moved in the last day.
-- Other settings in `flights.json`: the trip length (`stay_days`), how many months and flights, refresh intervals,
-  request pacing and limits. Changing the route or the trip length starts the saved results over.
+- Other settings in `flights.json`: the trip length (`stay_days`), how many months, how many round trips per day
+  (`per_day`), refresh intervals, request pacing and limits. Changing the route or the trip length starts the saved
+  results over.
 
 The site used to show the SUV Price Board; that's switched off (see [the end of this page](#suv-price-board-switched-off)).
 

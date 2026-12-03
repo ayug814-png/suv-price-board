@@ -3,9 +3,9 @@
   "to": {"code": "KTM", "city": "Kathmandu"},
   "stay_days": [8, 10],
   "months": 12,
-  "per_month": 10,
-  "refresh": {"hourly_pairs_per_month": 2, "other_pairs_hours": 6, "booking_check_hours": 6},
-  "limits": {"outbound_pages": 70, "return_pages": 120, "booking_checks": 220},
+  "per_day": 4,
+  "refresh": {"hot_pairs_per_month": 2, "hot_hours": 6, "day_hours": 24, "check_hours": 72},
+  "limits": {"outbound_pages": 200, "return_pages": 300, "booking_checks": 500},
   "max_minutes": 40,
   "skip_if_ran_within_minutes": 20,
   "pacing": {"google_seconds": 4, "jitter_seconds": 3, "google_attempts": 4}

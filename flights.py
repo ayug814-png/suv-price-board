@@ -1,4 +1,4 @@
-"""Search for the cheapest round trips on the flight board's route, month by month, and rebuild flights.html.
+"""Search for the cheapest round trips on the flight board's route, day by day, and rebuild flights.html.
 
     python flights.py                # the hourly search (one per clock hour: skips itself if one already started)
     python flights.py --force        # search now anyway
@@ -87,6 +87,7 @@ def run(config, args):
         "started": iso(now),
         "finished": iso(utc_now()),
         "next": iso(next_hour),
+        "days": [scan.first_day, scan.last_day],  # the departure days airlines sell: from tomorrow to about 11 months out
         "seconds": round(time.monotonic() - started, 1),
         "requests": {"google": scan.google.requests},
         "counts": scan.counts,
@@ -98,7 +99,9 @@ def run(config, args):
     tmp.write_text(json.dumps(state, separators=(",", ":")), encoding="utf-8")
     tmp.replace(STATE)
     render.write(BOARD, months, state, config, run_info)
-    shown = {m["month"]: (len(m["flights"]), m["flights"][0]["price"] if m["flights"] else None) for m in months}
+    # Per month: days with their round trips / bookable days, and the cheapest round trip.
+    shown = {m["month"]: (f"{sum(len(d['flights']) >= config['per_day'] for d in m['days'])}/{len(m['days'])}",
+                          min((d["flights"][0]["price"] for d in m["days"] if d["flights"]), default=None)) for m in months}
     log.info("flight board updated in %.0fs (%s; %d Google requests): %s", run_info["seconds"],
              ", ".join(f"{v} {k}" for k, v in scan.counts.items()), scan.google.requests, shown)
     for problem in run_info["problems"]:

@@ -1,20 +1,27 @@
-"""The month-by-month search behind the flight board. flights.py runs it once an hour.
+"""The day-by-day search behind the flight board. flights.py runs it once an hour.
 
-The board lists round trips: leave in a given month and fly back 8 to 10 days later (flights.json "stay_days").
+The board lists round trips: leave on a given day and fly back 8 to 10 days later (flights.json "stay_days"), the 4
+cheapest for every departure day of the next 12 months ("per_day").
 
 How one run works:
 1. Google's fare calendar gives the lowest round-trip fare for every pair of dates in the next 12 months: each
    departure day with each return 8 to 10 days later (6 requests).
-2. Month by month, the cheapest date pairs are opened: first the outbound flights, each with the cheapest round
-   trip it's part of; then, for the cheapest of those, the return flights that go with it, each with that round
-   trip's price. The cheapest round trips then get a booking check: who sells that exact pair of flights and for how
-   much. Only the airline itself or a trusted travel site counts, selling the whole round trip as one ticket or as
-   one ticket each way (see sellers.py).
-3. A month is done once its 10 cheapest checked round trips can't be beaten by anything not looked at yet: every
-   date pair, outbound flight and round trip left is already dearer than the 10th.
+2. Day by day, the cheapest date pairs are opened: first the outbound flights, each with the cheapest round trip it's
+   part of; then, for the cheapest of those, the return flights that go with it, each with that round trip's price.
+   The cheapest round trips then get a booking check: who sells that exact pair of flights and for how much. Only the
+   airline itself or a trusted travel site counts, selling the whole round trip as one ticket or as one ticket each
+   way (see sellers.py).
+3. A day is done once its 4 cheapest checked round trips can't be beaten by anything not looked at yet: every date
+   pair, outbound flight and round trip left is already dearer than the 4th.
 
-Results are kept between runs (data/flights_state.json), so a run only re-opens what is out of date: each month's
-two cheapest date pairs every hour, other pairs every few hours, and any pair whose calendar fare has dropped.
+The months take turns, one step each, so they fill at the same pace. In its turn a month works first on the days of
+its cheapest date pairs (kept current every hour), then on days that don't have their round trips yet, then on days
+whose results are out of date, the cheapest step first within each. Filling every day of 12 months takes about 2,500
+requests, so the first fill takes several hourly runs.
+
+Results are kept between runs (data/flights_state.json), so a run only re-opens what is out of date: each month's two
+cheapest date pairs every hour, other pairs once a day or as soon as their calendar fare moves, and a booking check
+whenever Google's price for that round trip changes.
 """
 import calendar
 import datetime
@@ -26,9 +33,10 @@ from carboard.http import FetchError, Fetcher
 from . import google, sellers
 
 log = logging.getLogger("flightboard")
-OUT_SLOTS = 20  # cheapest outbound flights kept per date pair
-BACK_SLOTS = 10  # cheapest return flights kept per outbound flight
+OUT_SLOTS = 8  # cheapest outbound flights kept per date pair
+BACK_SLOTS = 6  # cheapest return flights kept per outbound flight
 VERSION = 2  # saved results from an older version of the search (one way) are started over
+HOURLY = datetime.timedelta(minutes=50)  # "every hour", allowing for runs that start a little early
 
 
 def utc_now():
@@ -41,6 +49,10 @@ def iso(moment):
 
 def parse(stamp):
     return datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+
+
+def hours(n):
+    return datetime.timedelta(hours=n)
 
 
 def flight_key(f):
@@ -101,6 +113,9 @@ class Scan:
         self.google_stopped = None
         self._failed = set()  # date pairs and outbound flights whose request failed in this run
         self._calendar_ok = set()  # months the fare calendar answered for in this run
+        self._hot = set()  # each month's cheapest date pairs, kept current every hour
+        self._hot_days = set()
+        self._cache = {}  # per departure day: its round trips and next step, until something about the day changes
         today = local_today(self.now, config.get("time_zone", "America/Toronto"))
         self.first_day = (today + datetime.timedelta(days=1)).isoformat()
         # Airlines sell about 11 months ahead; Google refuses calendar requests that reach further.
@@ -114,9 +129,11 @@ class Scan:
     def run(self):
         self._prune()
         missing = self._calendar()
+        self._set_hot()
         self._search()
         # Google's empty answers come in bursts, so a calendar request that failed may well work minutes later.
         if missing and self._time_left() and not self.google_stopped and len(self._calendar(missing, rounds=1)) < len(missing):
+            self._set_hot()
             self._search()
         return self.remember(self.board())
 
@@ -185,10 +202,22 @@ class Scan:
                 break
         return chunks
 
-    # ---- the per-month search ----
+    def _set_hot(self):
+        """Each month's cheapest date pairs (flights.json "hot_pairs_per_month"), kept current every hour."""
+        cal = self.state["calendar"]
+        by_month = {}
+        for p in cal:
+            if p[:10] >= self.first_day:
+                by_month.setdefault(p[:7], []).append(p)
+        count = self.config["refresh"]["hot_pairs_per_month"]
+        self._hot = {p for pairs in by_month.values() for p in sorted(pairs, key=lambda p: (cal[p]["price"], p))[:count]}
+        self._hot_days = {p[:10] for p in self._hot}
+        self._cache.clear()
+
+    # ---- the day-by-day search ----
 
     def _search(self):
-        """Best first: each round gives every unfinished month one step, so a short run still covers them all."""
+        """The months take turns, one step each, so a short run still moves them all along."""
         done = set()
         steps = {"pair": self._open_pair, "outbound": self._open_outbound, "check": self._check}
         while len(done) < len(self.months) and self._time_left() and not self.google_stopped:
@@ -198,9 +227,7 @@ class Scan:
                     continue
                 if not self._time_left() or self.google_stopped:
                     break
-                step = self._next_step(month, pairs=self.counts["outbound"] < self.limits["outbound_pages"],
-                                       outbounds=self.counts["return"] < self.limits["return_pages"],
-                                       checks=self.counts["checks"] < self.limits["booking_checks"])
+                step = self._month_step(month)
                 if step is None:
                     done.add(month)
                     continue
@@ -210,15 +237,42 @@ class Scan:
             if not progressed:
                 break
 
-    def _next_step(self, month, pairs=True, outbounds=True, checks=True, retry_failed=False):
-        """The cheapest thing left that could still make this month's top 10, or None when the month is settled.
-        What failed in this run is left out unless retry_failed (it's tried again next run)."""
-        trips = self.trips(month)
-        top = self._top(trips)
-        cutoff = top[-1]["price"] if len(top) >= self.config["per_month"] else float("inf")
+    def _month_step(self, month):
+        """The month's next step: on the days of its cheapest date pairs first (kept current every hour), then on days
+        that don't have their round trips yet, then on days whose results are out of date; the cheapest step first
+        within each."""
+        allowed = {"pairs": self.counts["outbound"] < self.limits["outbound_pages"],
+                   "outbounds": self.counts["return"] < self.limits["return_pages"],
+                   "checks": self.counts["checks"] < self.limits["booking_checks"]}
+        best = None
+        for day in self._month_days(month):
+            step = self._next_step(day, **allowed)
+            if step is None:
+                continue
+            group = 0 if day in self._hot_days else 1 if len(self._day_top(day)) < self.config["per_day"] else 2
+            rank = (group, step[0], step[1])
+            if best is None or rank < best[0]:
+                best = (rank, step[2], step[3])
+        return None if best is None else (best[1], best[2])
+
+    def _next_step(self, day, pairs=True, outbounds=True, checks=True, retry_failed=False):
+        """The cheapest thing left that could still make the day's 4 cheapest, as (price, rank, kind, target), or None
+        when the day is settled. What failed in this run is left out unless retry_failed (it's tried again next run)."""
+        cache = self._cache.setdefault(day, {})
+        key = ("step", pairs, outbounds, checks, retry_failed)
+        if key not in cache:
+            cache[key] = self._find_step(day, pairs, outbounds, checks, retry_failed)
+        return cache[key]
+
+    def _find_step(self, day, pairs, outbounds, checks, retry_failed):
+        trips = self.trips(day)
+        top = self._day_top(day)
+        cutoff = top[-1]["price"] if len(top) >= self.config["per_day"] else float("inf")
         # What's on the board is kept current even when nothing cheaper could replace it.
         shown = {id(t) for t in top}
-        shown_pairs = {t["pair"] for t in top}
+        shown_pairs = {}
+        for t in top:
+            shown_pairs[t["pair"]] = min(t["price"], shown_pairs.get(t["pair"], t["price"]))
         shown_outs = {(t["pair"], flight_key(t["out"])) for t in top}
         best = None
 
@@ -230,53 +284,82 @@ class Scan:
         for t in trips.values() if checks else ():
             if t["needs_check"] and (retry_failed or not t["check_failed"]) and (t["google_price"] < cutoff or id(t) in shown):
                 consider(t["google_price"], 0, "check", t)
-        for pair, out in self._stale_outbounds(month, retry_failed) if outbounds else ():
+        for pair, out in self._stale_outbounds(day, retry_failed) if outbounds else ():
             if out["price"] < cutoff or (pair, flight_key(out)) in shown_outs:
                 consider(out["price"], 1, "outbound", (pair, out))
-        for pair in self._stale_pairs(month, retry_failed) if pairs else ():
+        for pair in self._stale_pairs(day, shown_pairs, retry_failed) if pairs else ():
             price = self.state["calendar"][pair]["price"]
             if price < cutoff or pair in shown_pairs:
                 consider(price, 2, "pair", pair)
-        return None if best is None else (best[2], best[3])
+        return best
 
     def _top(self, trips):
         def order(t):
             return t["price"], (t["out"]["minutes"] or 0) + (t["back"]["minutes"] or 0), t["out"]["segments"][0]["dep"]
-        return sorted((t for t in trips.values() if t["price"] is not None), key=order)[:self.config["per_month"]]
+        return sorted((t for t in trips.values() if t["price"] is not None), key=order)[:self.config["per_day"]]
 
-    def _month_pairs(self, month):
-        """The month's date pairs that have a calendar fare, cheapest first."""
-        cal = self.state["calendar"]
-        return sorted((p for p in cal if p[:7] == month and p[:10] >= self.first_day), key=lambda p: (cal[p]["price"], p))
+    def _day_top(self, day):
+        """The day's cheapest checked round trips, as many as the board shows."""
+        cache = self._cache.setdefault(day, {})
+        if "top" not in cache:
+            cache["top"] = self._top(self.trips(day))
+        return cache["top"]
 
-    def _stale_pairs(self, month, retry_failed=False):
-        """Date pairs worth (re)opening, cheapest calendar fare first."""
+    def _month_days(self, month):
+        """Every day of the month a trip can leave on: from tomorrow up to as far ahead as airlines sell."""
+        year, number = map(int, month.split("-"))
+        days = (f"{month}-{d:02d}" for d in range(1, calendar.monthrange(year, number)[1] + 1))
+        return [d for d in days if self.first_day <= d <= self.last_day]
+
+    def _pairs_of(self, day):
+        """The day's date pairs: back 8, 9 or 10 days later ("stay_days")."""
+        start = datetime.date.fromisoformat(day)
+        return [f"{day}/{start + datetime.timedelta(days=n)}" for n in range(self.stay[0], self.stay[1] + 1)]
+
+    def _day_fares(self, day):
+        """The day's date pairs that have a calendar fare, cheapest first."""
         cal = self.state["calendar"]
-        pairs = self._month_pairs(month)
-        hot = set(pairs[:self.config["refresh"]["hourly_pairs_per_month"]])
-        other = datetime.timedelta(hours=self.config["refresh"]["other_pairs_hours"])
+        return sorted((p for p in self._pairs_of(day) if p in cal), key=lambda p: (cal[p]["price"], p))
+
+    def _ages(self, pair):
+        """How old a date pair's results may get before they're fetched again: (its outbound flights, their return
+        flights, the booking checks). A check is also redone as soon as Google's price for that round trip changes."""
+        r = self.config["refresh"]
+        if pair in self._hot:
+            return HOURLY, hours(r["hot_hours"]), hours(r["hot_hours"])
+        return hours(r["day_hours"]), hours(r["day_hours"]), hours(r["check_hours"])
+
+    def _stale_pairs(self, day, shown=None, retry_failed=False):
+        """The day's date pairs worth (re)opening, cheapest calendar fare first: never opened, out of date, or the
+        calendar fare moved since: down (something cheaper may be on sale) or up past a price on the board (that fare
+        is likely gone)."""
+        cal = self.state["calendar"]
+        shown = shown or {}
         stale = []
-        for p in pairs:
+        for p in self._day_fares(day):
             if p in self._failed and not retry_failed:
                 continue
             seen = self.state["pairs"].get(p)
             if not seen:
                 stale.append(p)
                 continue
-            age = self.now - parse(seen["checked"])
-            dropped = cal[p]["price"] < seen.get("calendar_price", float("inf"))
-            if (age >= (datetime.timedelta(minutes=50) if p in hot else other) or dropped) and seen["checked"] < iso(self.now):
+            if seen["checked"] >= iso(self.now):
+                continue  # opened in this run
+            price, then = cal[p]["price"], seen.get("calendar_price")
+            moved = then is not None and (price < then or price > max(then, shown.get(p, float("inf"))))
+            if moved or self.now - parse(seen["checked"]) >= self._ages(p)[0]:
                 stale.append(p)
         return stale
 
-    def _stale_outbounds(self, month, retry_failed=False):
-        """Outbound flights of opened date pairs whose return flights are missing or out of date: never fetched,
-        the outbound's round-trip fare changed since, or older than the refresh interval."""
-        limit = datetime.timedelta(hours=self.config["refresh"]["other_pairs_hours"])
+    def _stale_outbounds(self, day, retry_failed=False):
+        """Outbound flights of the day's opened date pairs whose return flights are missing or out of date: never
+        fetched, the outbound's round-trip fare changed since, or older than the refresh interval."""
         stale = []
-        for pair, seen in self.state["pairs"].items():
-            if pair[:7] != month or pair[:10] < self.first_day:
+        for pair in self._pairs_of(day):
+            seen = self.state["pairs"].get(pair)
+            if not seen:
                 continue
+            limit = self._ages(pair)[1]
             for out in seen["outbounds"]:
                 key = f"{pair}|{flight_key(out)}"
                 if key in self._failed and not retry_failed:
@@ -305,6 +388,7 @@ class Scan:
 
     def _open_pair(self, pair):
         out_day, back_day = pair_days(pair)
+        self._cache.pop(out_day, None)
         flights = self._google(f"outbound flights {pair}",
                                lambda: google.day(self.google, self.origin, self.dest, out_day, back_date=back_day))
         if flights is None:
@@ -320,6 +404,7 @@ class Scan:
     def _open_outbound(self, target):
         pair, out = target
         out_day, back_day = pair_days(pair)
+        self._cache.pop(out_day, None)
         key = f"{pair}|{flight_key(out)}"
         flights = self._google(f"return flights {pair}",
                                lambda: google.day(self.google, self.origin, self.dest, out_day, back_date=back_day,
@@ -336,6 +421,7 @@ class Scan:
     def _check(self, t):
         out, back = t["out"], t["back"]
         out_day, back_day = pair_days(t["pair"])
+        self._cache.pop(out_day, None)
         key = round_key(out, back, flight_key)
         options = self._google(f"booking check {t['pair']}",
                                lambda: google.sellers(self.google, self.origin, self.dest, out_day, out["segments"],
@@ -354,27 +440,31 @@ class Scan:
 
     # ---- ranking ----
 
-    def trips(self, month):
-        """Every known round trip leaving in the month:
+    def trips(self, day):
+        """Every known round trip leaving on the day:
         {key: {pair, out, back, google_price, needs_check, check_failed, sellers, others, checked, price}}."""
+        cache = self._cache.setdefault(day, {})
+        if "trips" not in cache:
+            cache["trips"] = self._trips(day)
+        return cache["trips"]
+
+    def _trips(self, day):
         trips = {}
-        for pair, seen in self.state["pairs"].items():
-            if pair[:7] != month or pair[:10] < self.first_day:
-                continue
-            for out in seen["outbounds"]:
+        for pair in self._pairs_of(day):
+            seen = self.state["pairs"].get(pair)
+            for out in seen["outbounds"] if seen else ():
                 if self._left_out(out, False):
                     continue
                 got = self.state["returns"].get(f"{pair}|{flight_key(out)}") or {}
                 for back in got.get("returns", []):
                     if not self._left_out(back, True):
                         trips.setdefault(round_key(out, back), {"pair": pair, "out": out, "back": back})
-        offer_age = datetime.timedelta(hours=self.config["refresh"]["booking_check_hours"])
         recent = iso(self.now - datetime.timedelta(minutes=30))
         for t in trips.values():
             t["google_price"] = t["back"]["price"]  # the price of this exact round trip on the return-flights page
             offers = self.state["offers"].get(round_key(t["out"], t["back"], flight_key)) or {}
             current = bool(offers.get("checked")) and offers.get("google_price") == t["google_price"]
-            t["needs_check"] = not (current and self.now - parse(offers["checked"]) < offer_age)
+            t["needs_check"] = not (current and self.now - parse(offers["checked"]) < self._ages(t["pair"])[2])
             t["check_failed"] = bool(offers.get("failed")) and offers["failed"] >= recent
             t["checked"] = offers["checked"] if current else None
             t["others"] = offers.get("others", []) if current else []
@@ -383,55 +473,57 @@ class Scan:
         return trips
 
     def board(self):
-        """The finished board: every month's 10 cheapest round trips, ready for render.py."""
-        months = []
+        """The finished board: every departure day of every month with its cheapest round trips, ready for render.py."""
         cal = self.state["calendar"]
+        months = []
         for month in self.months:
-            top = self._top(self.trips(month))
-            # Not settled while its fare calendar hasn't answered yet, or something it needs failed this run.
-            settled = not self._calendar_missing(month) and self._next_step(month, retry_failed=True) is None
-            pairs = self._month_pairs(month)
-            # Other date pairs whose calendar fare is as low as the tenth trip (ties are common): worth a look too.
-            limit = top[-1]["price"] if len(top) >= self.config["per_month"] else None
-            used = {t["pair"] for t in top}
-            also = [{"out": p[:10], "back": p[11:], "price": cal[p]["price"],
-                     "url": google.search_url(self.origin, self.dest, p[:10], back_date=p[11:])}
-                    for p in pairs if limit is not None and p not in used and cal[p]["price"] <= limit][:12]
-            months.append({
-                "month": month,
-                "flights": [self._card(t) for t in top],
-                "also": also,
-                "settled": settled,
-                "pairs_open": sum(1 for p in self.state["pairs"] if p[:7] == month and p[:10] >= self.first_day),
-                "pairs_priced": len(pairs),
-                "calendar_low": cal[pairs[0]]["price"] if pairs else None,
-            })
+            missing = self._calendar_missing(month)
+            days = []
+            for day in self._month_days(month):
+                days.append({
+                    "day": day,
+                    # Google's fare calendar, as a guide: the lowest fare (any seller) for each return date
+                    "fares": [[p[11:], cal[p]["price"]] for p in sorted(self._day_fares(day))],
+                    "flights": [self._card(t) for t in self._day_top(day)],
+                    # Not settled while the fare calendar hasn't answered yet, or something the day needs failed this run.
+                    "settled": not missing and self._next_step(day, retry_failed=True) is None,
+                })
+            months.append({"month": month, "days": days, "settled": not missing and all(d["settled"] for d in days)})
         return months
 
     def _calendar_missing(self, month):
         """True when Google's fare calendar hasn't covered this bookable month yet (its request failed)."""
         if max(f"{month}-01", self.first_day) > self.last_day:
             return False  # beyond what airlines sell yet
-        return month not in self._calendar_ok and not self._month_pairs(month)
+        return month not in self._calendar_ok and not any(p[:7] == month and p[:10] >= self.first_day
+                                                          for p in self.state["calendar"])
 
     def remember(self, months):
         """Adds what changed since earlier runs: when each trip first made the board, its previous price, and
         each month's cheapest fare a day ago."""
         history = self.state["history"]
         quiet = not history  # the very first run: nothing is "new" yet
+        # Trips that turn up while their day is first being filled in aren't "new" either, only later arrivals.
+        full_before = set(self.state.get("full_days", []))
+        per = self.config["per_day"]
         lows = self.state.setdefault("month_lows", {})
         for m in months:
-            for card in m["flights"]:
-                seen = history.get(card["key"])
-                if seen is None:
-                    seen = history[card["key"]] = {"first": iso(self.now), "price": card["price"], "quiet": quiet}
-                elif seen["price"] != card["price"]:
-                    seen.update(was=seen["price"], price=card["price"], changed=iso(self.now))
-                seen["seen"] = iso(self.now)
-                card["first"] = None if seen.get("quiet") else seen["first"]
-                if seen.get("was") and self.now - parse(seen["changed"]) < datetime.timedelta(days=7):
-                    card["was"], card["changed"] = seen["was"], seen["changed"]
-            low = m["flights"][0]["price"] if m["flights"] else None
+            for d in m["days"]:
+                for card in d["flights"]:
+                    seen = history.get(card["key"])
+                    if seen is None:
+                        seen = history[card["key"]] = {"first": iso(self.now), "price": card["price"],
+                                                       "quiet": quiet or d["day"] not in full_before}
+                    elif seen["price"] != card["price"]:
+                        seen.update(was=seen["price"], price=card["price"], changed=iso(self.now))
+                    seen["seen"] = iso(self.now)
+                    card["first"] = None if seen.get("quiet") else seen["first"]
+                    if seen.get("was") and self.now - parse(seen["changed"]) < datetime.timedelta(days=7):
+                        card["was"], card["changed"] = seen["was"], seen["changed"]
+            # The month's cheapest fare is only tracked once every day has been searched: before that, a lower
+            # cheapest fare would just be a day searched for the first time.
+            complete = all(len(d["flights"]) >= per or d["settled"] for d in m["days"])
+            low = min((d["flights"][0]["price"] for d in m["days"] if d["flights"]), default=None) if complete else None
             points = lows.get(m["month"], [])
             recent = [p for p in points if self.now - parse(p[0]) <= datetime.timedelta(hours=49)]
             points = [p for p in points if p not in recent][-1:] + recent  # plus the value that was current before
@@ -439,22 +531,22 @@ class Scan:
                 points.append([iso(self.now), low])
             lows[m["month"]] = points
             day_ago = [p for p in points if self.now - parse(p[0]) >= datetime.timedelta(hours=23)]
-            m["low_day_ago"] = day_ago[-1][1] if day_ago else None
+            m["low_day_ago"] = day_ago[-1][1] if day_ago and complete else None
         cutoff = iso(self.now - datetime.timedelta(days=14))
         for key in [k for k, v in history.items() if v["seen"] < cutoff or k.split("@", 1)[1][:10] < self.first_day]:
             del history[key]
         for month in [m for m in lows if m not in self.months]:
             del lows[month]
+        self.state["full_days"] = sorted(d["day"] for m in months for d in m["days"] if len(d["flights"]) >= per)
         return months
 
     def _card(self, t):
+        """One round trip as the board shows it. Its links (Google Flights' booking page for these exact flights,
+        with every seller's button) are made in the page from the flights, see board_template.html."""
         out, back = t["out"], t["back"]
-        out_day, back_day = pair_days(t["pair"])
-        url = google.booking_url(self.origin, self.dest, out_day, out["segments"], back_day, back["segments"])
         return {
             "key": round_key(out, back),
             "price": t["price"],
-            "url": url,  # every seller's price opens this page, which has a button for each of them
             "offers": t["sellers"],
             "others": t["others"],
             "out": {"segments": out["segments"], "minutes": out["minutes"]},
@@ -476,14 +568,14 @@ class Scan:
                 self.state["places"].setdefault(stop["at"], {})["city"] = stop["city"]
 
     def _prune(self):
-        """Drop dates that have passed, calendar fares Google hasn't confirmed for a day, date pairs nobody has
-        needed for two days (every pair that matters is re-opened at least every few hours), and return flights and
-        checks nothing refers to any more."""
+        """Drop dates that have passed, calendar fares Google hasn't confirmed for a day, date pairs nothing has
+        refreshed for a few days ("check_hours"; every day is normally re-opened daily, and one that busy runs couldn't
+        get back to is then searched again from the start), and return flights and checks nothing refers to any more."""
         cal = self.state["calendar"]
         day_old = iso(self.now - datetime.timedelta(days=1))
         for p in [p for p, v in cal.items() if p[:10] < self.first_day or v["checked"] < day_old]:
             del cal[p]
-        unused = iso(self.now - datetime.timedelta(days=2))
+        unused = iso(self.now - hours(self.config["refresh"]["check_hours"]))
         pairs = self.state["pairs"]
         for p in [p for p, v in pairs.items() if p[:10] < self.first_day or v["checked"] < unused]:
             del pairs[p]
