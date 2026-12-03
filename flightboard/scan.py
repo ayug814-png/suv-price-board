@@ -17,7 +17,7 @@ How one run works:
 The months take turns, one step each, so they fill at the same pace. In its turn a month works first on the days of
 its cheapest date pairs (kept current every hour), then on days that don't have their round trips yet, then on days
 whose results are out of date, the cheapest step first within each. Filling every day of 12 months takes about 2,500
-requests, so the first fill takes several hourly runs.
+requests, and a run gets about 200 answers from Google, so the first fill takes about half a day of hourly runs.
 
 Results are kept between runs (data/flights_state.json), so a run only re-opens what is out of date: each month's two
 cheapest date pairs every hour, other pairs once a day or as soon as their calendar fare moves, and a booking check

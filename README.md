@@ -33,7 +33,7 @@ Google's lowest calendar fare for each return date (any seller), linked to Googl
 - **Prices** are what the seller charges for the whole round trip, taxes and fees included (Google Flights is searched
   in Canadian dollars and always shows the total). Checked bags and seat choice can cost extra on some fares; the fare
   name is shown under each price.
-- **How often:** a search starts every hour on the hour and takes 5 to 40 minutes. It re-checks each month's two cheapest
+- **How often:** a search starts every hour on the hour and takes up to about 50 minutes. It re-checks each month's two cheapest
   pairs of dates every hour, other days once a day, and any pair of dates as soon as its calendar fare moves. Filling in
   every day of 12 months takes about 2,500 Google requests, so the first full fill takes several hourly searches (the
   months fill side by side, cheapest days first); until then a day not searched yet shows Google's calendar fare in
