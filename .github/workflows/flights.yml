@@ -1,12 +1,13 @@
 name: Flight search
 
-# Finds the cheapest flights on the flight board's route month by month and publishes the board (your domain/flights).
+# Finds the cheapest flights on the flight board's route month by month and publishes the board (your domain).
 # The site starts this at the top of every hour (needs the GH_DISPATCH_TOKEN secret, see the README). GitHub's own
 # schedule below is only a fallback, since GitHub often starts scheduled runs late or skips them; a run that starts
 # within 40 minutes of the previous one does nothing.
 on:
   schedule:
     - cron: "3 * * * *"
+    - cron: "41 5 * * 1"  # weekly keep-alive: GitHub pauses schedules in quiet public repos after 60 days
   workflow_dispatch:
 
 concurrency:
@@ -18,6 +19,7 @@ permissions:
 
 jobs:
   check:
+    if: github.event.schedule != '41 5 * * 1'
     runs-on: ubuntu-latest
     outputs:
       ready: ${{ steps.check.outputs.ready }}
@@ -55,3 +57,13 @@ jobs:
         run: python flights.py
       - name: Publish the board
         run: python cloud_sync.py push flights
+
+  keepalive:
+    if: github.event.schedule == '41 5 * * 1'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - run: gh workflow enable flights.yml --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}

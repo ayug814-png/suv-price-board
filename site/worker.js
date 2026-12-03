@@ -1,7 +1,6 @@
-// Password gate in front of the price boards: the SUV board at / and the flight board at /flights.
+// Password gate in front of the flight board, which the site shows at /.
 //
-// The scanners (GitHub Actions) write the finished board.html and flights.html straight into this Worker's KV
-// namespace. Visitors only get them with a session cookie, which they receive by entering BOARD_PASSWORD. Sessions
+// The flight search (GitHub Actions) writes the finished flights.html straight into this Worker's KV namespace. Visitors only get them with a session cookie, which they receive by entering BOARD_PASSWORD. Sessions
 // are signed with SESSION_SECRET and the password itself, so changing the password signs everyone out.
 //
 // The Worker also starts the hourly flight search on the hour (see scheduled() below), because GitHub's own
@@ -15,9 +14,9 @@ const SECURITY_HEADERS = {
   "X-Frame-Options": "DENY",
   "X-Content-Type-Options": "nosniff",
 };
+// Any other address, such as the old /flights, goes to /. (The SUV board, board.html, is no longer shown.)
 const PAGES = {
-  "/": { key: "board.html", title: "SUV Price Board" },
-  "/flights": { key: "flights.html", title: "Flight Board" },
+  "/": { key: "flights.html", title: "Flight Board" },
 };
 const encoder = new TextEncoder();
 // Secrets piped into `wrangler secret put` can pick up a trailing newline.
@@ -42,7 +41,7 @@ export default {
     }
     const board = await env.BOARD.get(page.key);
     if (!board) return respond(messagePage(page.title, "The board is warming up", "The first search hasn't been uploaded yet. Check back in a few minutes."), 503);
-    return respond(board.replace("</body>", nav(path) + "</body>"), 200);
+    return respond(board.replace("</body>", signOut() + "</body>"), 200);
   },
 
   async scheduled(controller, env, ctx) {
@@ -119,13 +118,11 @@ function redirect(location, cookie) {
   return new Response(null, { status: 303, headers });
 }
 
-// Links between the boards, and sign out, in a small bar in the bottom corner of every page.
-function nav(path) {
-  const style = "color:#858e9a;text-decoration:none";
-  const link = (href, label) => (href === path ? `<b style="color:#858e9a">${label}</b>` : `<a href="${href}" style="${style}">${label}</a>`);
-  return `<nav aria-label="Boards" style="position:fixed;right:12px;bottom:10px;z-index:10;font:12px system-ui,sans-serif;color:#858e9a;` +
+// A small "Sign out" link in the bottom corner of the board.
+function signOut() {
+  return `<nav aria-label="Account" style="position:fixed;right:12px;bottom:10px;z-index:10;font:12px system-ui,sans-serif;` +
     `background:rgba(128,128,128,.13);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);padding:3px 10px;border-radius:999px">` +
-    `${link("/", "SUV board")} · ${link("/flights", "Flights")} · <a href="/logout" style="${style}">Sign out</a></nav>`;
+    `<a href="/logout" style="color:#858e9a;text-decoration:none">Sign out</a></nav>`;
 }
 
 const PAGE_STYLE = `

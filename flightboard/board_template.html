@@ -30,9 +30,6 @@
   a { color: var(--link); }
   .wrap { max-width: 1280px; margin: 0 auto; padding: 20px 24px 48px; }
   header.top { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: flex-end; justify-content: space-between; margin-bottom: 18px; }
-  .crumb { font-size: 13px; margin: 0 0 6px; }
-  .crumb a { text-decoration: none; }
-  .crumb a:hover { text-decoration: underline; }
   h1 { font-size: 24px; line-height: 1.2; margin: 0; letter-spacing: -0.01em; }
   .sub { margin: 6px 0 0; color: var(--muted); max-width: 62ch; }
   .status { color: var(--muted); font-size: 13px; text-align: right; }
@@ -66,6 +63,7 @@
   .rank { font-size: 13px; font-weight: 700; color: var(--muted); background: var(--chip); border-radius: 8px; padding: 3px 8px; margin-top: 6px; font-variant-numeric: tabular-nums; }
   .big { font-size: 30px; line-height: 1.1; font-weight: 750; font-variant-numeric: tabular-nums; text-decoration: none; color: var(--ink); letter-spacing: -0.01em; }
   .big:hover { text-decoration: underline; }
+  .big .cur { font-size: 13px; font-weight: 650; letter-spacing: 0.03em; opacity: 0.7; margin-left: 4px; }
   .flight.first .big { background: var(--best-bg); color: var(--best-ink); padding: 0 8px; border-radius: 8px; }
   .by { color: var(--muted); font-size: 13.5px; margin-top: 3px; }
   .by b { color: var(--ink); font-weight: 600; }
@@ -139,7 +137,6 @@
 <div class="wrap">
   <header class="top">
     <div>
-      <p class="crumb"><a href="/">← SUV Price Board</a></p>
       <h1 id="title">Flight board</h1>
       <p class="sub" id="sub"></p>
     </div>
@@ -171,7 +168,6 @@ const D = /*__FLIGHT_DATA__*/null;
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const KEY = "flight-board-v1";
   const cad = new Intl.NumberFormat("en-CA", { style: "currency", currency: "CAD", maximumFractionDigits: 0 });
-  const usd = new Intl.NumberFormat("en-CA", { style: "currency", currency: "USD", minimumFractionDigits: 2 });
   // Big U.S. airports. The U.S. has no airside transit: changing planes there means going through U.S. immigration and
   // customs (for flights from Canada's big airports, before boarding), so the traveller must be allowed into the U.S.
   const US = new Set("ATL BOS BWI CLT CVG DCA DEN DFW DTW EWR FLL HNL IAD IAH JFK LAS LAX LGA MCO MIA MSP ORD PDX PHL PHX SAN SEA SFO SJC SLC".split(" "));
@@ -267,16 +263,17 @@ const D = /*__FLIGHT_DATA__*/null;
     route.push(point("end", last.arr, last.to, utcDay.format(local(last.arr)) + (plus > 0 ? ` (+${plus} day${plus > 1 ? "s" : ""})` : "")));
     const stops = segs.length - 1;
     const sellers = f.offers.map((o, k) => `<a class="seller${k === 0 ? " cheap" : ""}" href="${esc(o.url)}" target="_blank" rel="noopener"
-        title="${o.name === "Priceline" ? "Opens Priceline's results for this day" : "Opens Google Flights' booking page for this exact trip, where " + esc(o.name) + " has a button to continue to its own site"}">
-        ${esc(o.name)} <span class="sp">${fmtPrice(o.price)}</span>${o.usd ? ` <span class="fine">${usd.format(o.usd)}</span>` : ""}</a>`).join("");
+        title="${o.name === "Priceline" ? "Opens Priceline's results for this day. Priceline bills in US dollars; the price here is converted to Canadian dollars" : "Opens Google Flights' booking page for this exact trip, where " + esc(o.name) + " has a button to continue to its own site"}">
+        ${esc(o.name)} <span class="sp">${fmtPrice(o.price)}</span></a>`).join("");
+    const usdNote = best.usd ? `<div class="fine">Priceline bills in US dollars. The price shown is the Canadian-dollar equivalent at the Bank of Canada rate; your card may add a currency fee.</div>` : "";
     const viaUS = segs.slice(1).map((s) => s.from).filter((c) => US.has(c));
     const usNote = viaUS.length ? `<div class="fine">Changes planes in the U.S. (${esc(viaUS.join(", "))}), which means going through U.S. immigration and customs, so you need to be allowed into the U.S. (Canadian citizens are; others may need a visa or ESTA).</div>` : "";
     return `<li class="flight${i === 0 ? " first" : ""}">
       <div class="fhead">
         <span class="rank">#${i + 1}</span>
         <div>
-          <a class="big" href="${esc(best.url)}" target="_blank" rel="noopener">${fmtPrice(f.price)}</a>
-          <div class="by">on <b>${esc(best.name)}</b>${best.fare ? " · " + esc(best.fare) : ""}${best.usd ? ` · charged as ${usd.format(best.usd)}` : ""}</div>
+          <a class="big" href="${esc(best.url)}" target="_blank" rel="noopener">${fmtPrice(f.price)}<span class="cur">CAD</span></a>
+          <div class="by">on <b>${esc(best.name)}</b>${best.fare ? " · " + esc(best.fare) : ""}</div>
           ${tags.length ? `<div class="tags">${tags.join("")}</div>` : ""}
         </div>
         <div class="total"><div class="t">${dur(f.minutes)}</div><div class="l">total trip · ${stops === 0 ? "nonstop" : stops + " stop" + (stops > 1 ? "s" : "")}</div>
@@ -286,7 +283,7 @@ const D = /*__FLIGHT_DATA__*/null;
       <ol class="route">${route.join("")}</ol>
       <div class="sellers"><span class="lbl">Buy from</span>${sellers}${f.checked ? `<span class="fine checked">prices checked ${esc(ago(f.checked))}</span>` : ""}</div>
       ${f.others && f.others.length ? `<div class="fine">Also listed by ${esc(f.others.join(", "))} (smaller agencies, not counted)</div>` : ""}
-      ${usNote}
+      ${usdNote}${usNote}
     </li>`;
   }
 
@@ -324,13 +321,13 @@ const D = /*__FLIGHT_DATA__*/null;
     $("#title").textContent = `${D.route.from.city} → ${D.route.to.city} flights`;
     document.title = `${D.route.from.city} to ${D.route.to.city} flights`;
     $("#sub").innerHTML = `The ${D.per} cheapest one-way economy fares for one adult in each month, from ${esc(D.route.from.city)} (${esc(D.route.from.code)}) to ${esc(D.route.to.city)} (${esc(D.route.to.code)}).
-      One ticket for the whole trip, sold by the airline or a trusted travel site, with no airport changes. Prices link to where you can buy them.`;
+      One ticket for the whole trip, sold by the airline or a trusted travel site, with no airport changes. All prices are in Canadian dollars (CAD), taxes included, and link to where you can buy them.`;
     const rules = [
       ["Where the fares come from", "Google Flights (which lists the airlines' own prices and travel sites such as Expedia, CheapOair, FlightHub and JustFly when they sell the trip) and Priceline. Sites that block automated searches can't be read directly; they appear whenever Google lists them."],
       ["What's left out", "Self-transfer trips (separate tickets where you collect your bags and check in again), layovers that change airports, layovers that switch to a domestic flight in a country you're only passing through (landing in Shanghai to fly on to Kunming means going through Chinese immigration and checking bags in again), and fares only offered by smaller agencies (they're named in small print under the trip)."],
       ["How the ten are picked", "Google's fare calendar gives the lowest fare on every day of the month. The cheapest days are opened and their cheapest trips are checked one by one with the booking sites. A month is done when nothing unchecked could beat its tenth fare."],
       ["How often", "A search starts every hour on the hour. The two cheapest days of each month are re-checked every hour, other days every few hours, and any day whose fare drops right away."],
-      ["Prices", "Canadian dollars, taxes and fees included, for one adult in economy, one way. Priceline charges in US dollars; those fares are converted at the Bank of Canada's daily rate" + (D.fx ? ` (${D.fx.rate.toFixed(4)} on ${esc(D.fx.date)})` : "") + ", and your card may add a fee. Fares change quickly; the seller's checkout shows the final price."],
+      ["Prices", "All in Canadian dollars (CAD), taxes and fees included, for one adult in economy, one way. Google Flights is searched in Canadian dollars. Priceline only quotes US dollars, so its fares are converted to CAD at the Bank of Canada's daily rate" + (D.fx ? ` (${D.fx.rate.toFixed(4)} on ${esc(D.fx.date)})` : "") + ", and your card may add a fee. Fares change quickly; the seller's checkout shows the final price."],
       ["Links", "A price opens Google Flights' booking page for that exact trip, which lists every seller with a button to their site. Priceline prices open Priceline's results for that day."],
     ];
     $("#rules").innerHTML = rules.map(([t, d]) => `<dt>${esc(t)}</dt><dd>${d}</dd>`).join("");

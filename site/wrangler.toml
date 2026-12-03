@@ -3,7 +3,9 @@
 name = "suv-price-board"
 main = "worker.js"
 compatibility_date = "2025-09-01"
+# Serve the site on your domain only, not on a workers.dev address or per-version preview addresses.
 workers_dev = false
+preview_urls = false
 
 # Top-level keys like routes must stay above the [[kv_namespaces]] table, or TOML files them under it.
 # routes = [
