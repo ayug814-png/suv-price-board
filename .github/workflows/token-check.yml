@@ -1,0 +1,46 @@
+name: Token check (temporary)
+
+# One-off check of why the site's hourly timer didn't start the flight search. Starts nothing: the dispatch test
+# names a branch that doesn't exist, which GitHub only gets as far as checking when the token is allowed to start
+# workflows (422 = allowed, 403/404 = not allowed).
+on:
+  push:
+    branches: [claude/token-check]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: GitHub token
+        env:
+          TOKEN: ${{ secrets.GH_DISPATCH_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          TOKEN=$(printf '%s' "$TOKEN" | tr -d '[:space:]')
+          if [ -z "$TOKEN" ]; then echo "GH_DISPATCH_TOKEN is empty"; exit 0; fi
+          case "$TOKEN" in github_pat_*) echo "kind: fine-grained token";; ghp_*) echo "kind: classic token";; *) echo "kind: neither a fine-grained nor a classic personal access token";; esac
+          api() { curl -s -o body.json -D headers.txt -w '%{http_code}' -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" -H "User-Agent: price-board-check" "$@"; }
+          echo "read the flight search workflow: HTTP $(api "https://api.github.com/repos/$REPO/actions/workflows/flights.yml")"
+          python3 -c "import json; d=json.load(open('body.json')); print({k: d.get(k) for k in ('message', 'name', 'state', 'path')})"
+          echo "dispatch test with a branch that doesn't exist: HTTP $(api -X POST "https://api.github.com/repos/$REPO/actions/workflows/flights.yml/dispatches" -d '{"ref":"refs/heads/no-such-branch-token-check"}')"
+          cat body.json; echo
+          grep -iE '^(x-accepted-github-permissions|github-authentication-token-expiration|x-oauth-scopes):' headers.txt || true
+      - name: Cloudflare timer
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CLOUDFARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || secrets.CLOUDFARE_ACCOUNT_ID }}
+        run: |
+          CF_TOKEN=$(printf '%s' "$CF_TOKEN" | tr -d '[:space:]'); CF_ACCOUNT=$(printf '%s' "$CF_ACCOUNT" | tr -d '[:space:]')
+          echo "schedules:"; curl -s -H "Authorization: Bearer $CF_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT/workers/scripts/suv-price-board/schedules"; echo
+          since=$(date -u -d '-3 hours' +%Y-%m-%dT%H:%M:%SZ)
+          python3 - "$CF_ACCOUNT" "$since" > query.json <<'PY'
+          import json, sys
+          q = """query($a: String!, $s: Time!) { viewer { accounts(filter: {accountTag: $a}) {
+            workersInvocationsScheduled(limit: 20, filter: {datetime_geq: $s, scriptName: "suv-price-board"}, orderBy: [datetime_DESC]) {
+              datetime cron status } } } }"""
+          print(json.dumps({"query": q, "variables": {"a": sys.argv[1], "s": sys.argv[2]}}))
+          PY
+          echo "timer runs in the last 3 hours:"; curl -s -X POST -H "Authorization: Bearer $CF_TOKEN" -H "Content-Type: application/json" --data @query.json https://api.cloudflare.com/client/v4/graphql; echo
