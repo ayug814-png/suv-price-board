@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flight Board</title>
+<style>
+  :root {
+    --bg: #f5f6f8; --panel: #ffffff; --ink: #111418; --muted: #5b6470; --faint: #858e9a;
+    --line: #e4e7ec; --line-strong: #d0d5dd; --link: #0a58ca; --hover: #f8f9fb;
+    --best-bg: #dff3e6; --best-ink: #0d6630; --new-bg: #e5ecff; --new-ink: #2346b0;
+    --down: #11804a; --up: #b3362c;
+    --chip: #eceff3; --chip-on: #111418; --chip-on-ink: #ffffff; --warn-bg: #fff3dc; --warn-ink: #774800;
+    --route: #9aa3af;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1115; --panel: #171a20; --ink: #e8eaee; --muted: #a3abb7; --faint: #7d8693;
+      --line: #262a33; --line-strong: #363b46; --link: #7cb2ff; --hover: #1c2027;
+      --best-bg: #123620; --best-ink: #84e3aa; --new-bg: #1c2649; --new-ink: #adc0ff;
+      --down: #5fd394; --up: #ff8b80;
+      --chip: #232731; --chip-on: #e8eaee; --chip-on-ink: #111418; --warn-bg: #3a2a0a; --warn-ink: #ffd27a;
+      --route: #59616d;
+      color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  a { color: var(--link); }
+  .wrap { max-width: 1280px; margin: 0 auto; padding: 20px 24px 48px; }
+  header.top { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: flex-end; justify-content: space-between; margin-bottom: 18px; }
+  .crumb { font-size: 13px; margin: 0 0 6px; }
+  .crumb a { text-decoration: none; }
+  .crumb a:hover { text-decoration: underline; }
+  h1 { font-size: 24px; line-height: 1.2; margin: 0; letter-spacing: -0.01em; }
+  .sub { margin: 6px 0 0; color: var(--muted); max-width: 62ch; }
+  .status { color: var(--muted); font-size: 13px; text-align: right; }
+  .status b { color: var(--ink); font-variant-numeric: tabular-nums; }
+  .banner { background: var(--warn-bg); color: var(--warn-ink); border-radius: 8px; padding: 8px 12px; margin-bottom: 14px; }
+
+  /* month switcher */
+  .months { display: flex; gap: 8px; overflow-x: auto; padding: 2px 2px 10px; margin: 0 -2px 8px; scroll-snap-type: x proximity; }
+  .month { flex: 0 0 auto; scroll-snap-align: start; min-width: 104px; text-align: left; font: inherit; color: inherit; background: var(--panel);
+           border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; cursor: pointer; }
+  .month:hover { border-color: var(--line-strong); }
+  @media (min-width: 1180px) { .month { flex: 1 1 0; min-width: 0; } }
+  .month .m { display: block; font-weight: 650; font-size: 13.5px; }
+  .month .p { display: block; font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .month .p.none { color: var(--faint); font-weight: 500; font-size: 14px; }
+  .month[aria-selected="true"] { background: var(--chip-on); border-color: var(--chip-on); color: var(--chip-on-ink); }
+  .month.cheapest:not([aria-selected="true"]) .p { color: var(--best-ink); }
+  .month:focus-visible, .seller:focus-visible, .big:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+
+  .summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin: 4px 0 14px; }
+  .summary h2 { font-size: 19px; margin: 0; }
+  .summary .note { color: var(--muted); font-size: 13.5px; }
+  .chg { font-weight: 650; }
+  .chg.down { color: var(--down); }
+  .chg.up { color: var(--up); }
+
+  /* flight cards */
+  ol.flights { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 540px), 1fr)); gap: 14px; }
+  .flight { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px 14px; display: flex; flex-direction: column; gap: 12px; }
+  .fhead { display: grid; grid-template-columns: auto 1fr auto; gap: 4px 14px; align-items: start; }
+  .rank { font-size: 13px; font-weight: 700; color: var(--muted); background: var(--chip); border-radius: 8px; padding: 3px 8px; margin-top: 6px; font-variant-numeric: tabular-nums; }
+  .big { font-size: 30px; line-height: 1.1; font-weight: 750; font-variant-numeric: tabular-nums; text-decoration: none; color: var(--ink); letter-spacing: -0.01em; }
+  .big:hover { text-decoration: underline; }
+  .flight.first .big { background: var(--best-bg); color: var(--best-ink); padding: 0 8px; border-radius: 8px; }
+  .by { color: var(--muted); font-size: 13.5px; margin-top: 3px; }
+  .by b { color: var(--ink); font-weight: 600; }
+  .total { text-align: right; }
+  .total .t { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .total .l { color: var(--muted); font-size: 12.5px; }
+  .tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px; }
+  .tag { font-size: 11px; font-weight: 700; letter-spacing: .03em; border-radius: 4px; padding: 1px 6px; }
+  .tag.new { background: var(--new-bg); color: var(--new-ink); }
+  .tag.down { background: var(--best-bg); color: var(--best-ink); }
+  .tag.up { color: var(--up); border: 1px solid currentColor; }
+  .dates { font-weight: 650; font-size: 15.5px; }
+  .dates .meta { font-weight: 400; }
+
+  /* the route: start, each layover, end */
+  ol.route { list-style: none; margin: 0; padding: 0; }
+  .route li { position: relative; padding-left: 26px; }
+  .route li::before { content: ""; position: absolute; left: 7px; top: 0; bottom: 0; border-left: 2px solid var(--route); }
+  .route li.end::before { bottom: auto; height: 12px; }
+  .route li.start::before { top: 12px; }
+  .route .pt { padding-top: 2px; padding-bottom: 2px; }
+  .route .pt::after { content: ""; position: absolute; left: 2px; top: 7px; width: 12px; height: 12px; border-radius: 50%; background: var(--panel); border: 2px solid var(--ink); }
+  .route .end::after { background: var(--ink); }
+  .route .time { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; margin-right: 6px; }
+  .route .place { font-size: 16px; font-weight: 650; }
+  .route .code { color: var(--muted); font-weight: 600; margin-left: 4px; }
+  .route .leg { color: var(--muted); font-size: 13px; padding-top: 4px; padding-bottom: 4px; }
+  .route .stop { padding-top: 6px; padding-bottom: 6px; }
+  .route .stop::before { border-left-style: dashed; }
+  .route .stop::after { content: ""; position: absolute; left: 4px; top: 50%; margin-top: -4px; width: 8px; height: 8px; border-radius: 2px; background: var(--route); }
+  .layover { display: inline-block; background: var(--chip); border-radius: 8px; padding: 6px 10px; }
+  .layover .d { font-weight: 700; font-variant-numeric: tabular-nums; }
+  .layover .why { color: var(--muted); font-size: 12.5px; }
+  .meta { color: var(--faint); font-size: 12.5px; }
+
+  .sellers { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; border-top: 1px solid var(--line); padding-top: 10px; }
+  .sellers .lbl { color: var(--muted); font-size: 12.5px; margin-right: 2px; }
+  .seller { display: inline-flex; gap: 6px; align-items: baseline; padding: 3px 10px; border: 1px solid var(--line-strong); border-radius: 999px; text-decoration: none; color: var(--ink); font-size: 13.5px; }
+  .seller:hover { border-color: var(--link); color: var(--link); }
+  .seller .sp { font-weight: 700; font-variant-numeric: tabular-nums; }
+  .seller.cheap { border-color: var(--best-ink); }
+  .sellers .checked { margin-left: auto; }
+  .fine { color: var(--faint); font-size: 12px; }
+  .also { margin: 16px 0 0; color: var(--muted); font-size: 13.5px; }
+  .also a { white-space: nowrap; }
+  .nores { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 36px 16px; text-align: center; color: var(--muted); }
+
+  footer { margin-top: 22px; color: var(--muted); font-size: 13.5px; }
+  footer details { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; margin-bottom: 10px; }
+  footer summary { cursor: pointer; font-weight: 650; color: var(--ink); }
+  footer dl { margin: 10px 0 0; }
+  footer dt { color: var(--ink); font-weight: 600; margin-top: 8px; }
+  footer dd { margin: 2px 0 0; max-width: 80ch; }
+  @media (max-width: 640px) {
+    .wrap { padding: 16px; }
+    h1 { font-size: 21px; }
+    .status { text-align: left; }
+    .flight { padding: 14px 14px 12px; }
+    .fhead { grid-template-columns: auto 1fr; }
+    .total { grid-column: 2; text-align: left; }
+    .total .t { font-size: 17px; display: inline; }
+    .total .l { display: inline; margin-left: 4px; }
+    .total .l + .l::before { content: "· "; }
+    .big { font-size: 27px; }
+    .route .time { font-size: 16.5px; }
+    .route .place { font-size: 15px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div>
+      <p class="crumb"><a href="/">← SUV Price Board</a></p>
+      <h1 id="title">Flight board</h1>
+      <p class="sub" id="sub"></p>
+    </div>
+    <div class="status">
+      <div>Updated <b id="updated">–</b></div>
+      <div>Next search <b id="countdown">–</b></div>
+    </div>
+  </header>
+  <div class="banner" id="stale" hidden></div>
+  <div class="months" id="months" role="tablist" aria-label="Departure month"></div>
+  <section id="panel" role="tabpanel" aria-live="polite">
+    <div class="summary" id="summary"></div>
+    <ol class="flights" id="flights"></ol>
+    <p class="also" id="also" hidden></p>
+  </section>
+  <footer>
+    <details>
+      <summary>How the board finds these fares</summary>
+      <dl id="rules"></dl>
+    </details>
+    <div id="foot"></div>
+  </footer>
+</div>
+<script>
+const D = /*__FLIGHT_DATA__*/null;
+(function () {
+  "use strict";
+  const $ = (s) => document.querySelector(s);
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const KEY = "flight-board-v1";
+  const cad = new Intl.NumberFormat("en-CA", { style: "currency", currency: "CAD", maximumFractionDigits: 0 });
+  const usd = new Intl.NumberFormat("en-CA", { style: "currency", currency: "USD", minimumFractionDigits: 2 });
+  // Big U.S. airports. The U.S. has no airside transit: changing planes there means going through U.S. immigration and
+  // customs (for flights from Canada's big airports, before boarding), so the traveller must be allowed into the U.S.
+  const US = new Set("ATL BOS BWI CLT CVG DCA DEN DFW DTW EWR FLL HNL IAD IAH JFK LAS LAX LGA MCO MIA MSP ORD PDX PHL PHX SAN SEA SFO SJC SLC".split(" "));
+  const fmtPrice = (p) => cad.format(p).replace("CA", "");
+  const timeOnly = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" });
+  // Flight times are local to each airport, so they are formatted as written, never shifted to the viewer's zone.
+  const utcTime = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone: "UTC" });
+  const utcDay = new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+  const utcMonth = new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
+  const utcMonthShort = new Intl.DateTimeFormat("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
+  const local = (s) => { const [d, t = "00:00"] = s.split("T"); const [y, m, dd] = d.split("-").map(Number); const [h, mi] = t.split(":").map(Number); return new Date(Date.UTC(y, m - 1, dd, h, mi)); };
+  const dayDiff = (a, b) => Math.round((local(b.slice(0, 10)) - local(a.slice(0, 10))) / 86400000);
+  const dur = (min) => (min == null ? "" : Math.floor(min / 60) + "h" + (min % 60 ? " " + (min % 60) + "m" : ""));
+  const place = (code) => (D.places[code] || {});
+  const city = (code) => place(code).city || (code === D.route.from.code ? D.route.from.city : code === D.route.to.code ? D.route.to.city : "") || place(code).airport || code;
+  const airline = (code) => D.airlines[code] || code;
+  const ago = (stamp) => { const m = (Date.now() - Date.parse(stamp)) / 60000; return m < 1 ? "just now" : m < 90 ? Math.round(m) + " min ago" : m < 2880 ? Math.round(m / 60) + " h ago" : Math.round(m / 1440) + " days ago"; };
+
+  const months = D.months;
+  const lows = months.map((m) => (m.flights[0] ? m.flights[0].price : null));
+  const lowest = Math.min(...lows.filter((p) => p != null));
+  const cheapest = (i) => lows[i] != null && lows[i] === lowest; // every month tied for the lowest fare
+  let S = (() => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; } })();
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
+  const fromHash = () => { const h = decodeURIComponent(location.hash.slice(1)); return months.some((m) => m.month === h) ? h : null; };
+  let current = fromHash() || (months.some((m) => m.month === S.month) ? S.month : months[0].month);
+
+  function renderTabs() {
+    $("#months").innerHTML = months.map((m, i) => {
+      const low = lows[i];
+      const label = utcMonthShort.format(local(m.month + "-01"));
+      return `<button class="month${cheapest(i) ? " cheapest" : ""}" role="tab" id="tab-${m.month}" data-month="${m.month}"
+        aria-selected="${m.month === current}" tabindex="${m.month === current ? 0 : -1}" aria-controls="panel"
+        title="${cheapest(i) ? "Lowest fare of all months" : low == null && m.settled && !m.days_priced ? "Airlines haven't published fares this far out yet" : ""}">
+        <span class="m">${esc(label)}</span>
+        <span class="p${low == null ? " none" : ""}">${low != null ? fmtPrice(low) : m.settled && !m.days_priced ? "no fares" : "checking…"}</span></button>`;
+    }).join("");
+  }
+
+  function renderMonth() {
+    const m = months.find((x) => x.month === current);
+    $("#panel").setAttribute("aria-labelledby", "tab-" + m.month);
+    const name = utcMonth.format(local(m.month + "-01"));
+    const parts = [];
+    if (m.flights.length) {
+      parts.push(`Cheapest <b>${fmtPrice(m.flights[0].price)}</b>`);
+      if (m.low_day_ago != null && m.low_day_ago !== m.flights[0].price) {
+        const d = m.flights[0].price - m.low_day_ago;
+        parts.push(`<span class="chg ${d < 0 ? "down" : "up"}">${d < 0 ? "↓" : "↑"} ${fmtPrice(Math.abs(d))} since yesterday</span>`);
+      }
+    }
+    if (m.days_priced) parts.push(`${m.days_priced} days' fares compared, the ${m.days_open === 1 ? "cheapest" : m.days_open + " cheapest"} searched flight by flight`);
+    if (!m.settled) parts.push("still checking more fares; the next hourly search continues");
+    $("#summary").innerHTML = `<h2>${esc(name)}</h2><span class="note">${parts.join(" · ")}</span>`;
+    const also = $("#also");
+    also.hidden = !(m.also && m.also.length);
+    if (!also.hidden) {
+      also.innerHTML = `Google's fare calendar also shows ${fmtPrice(m.flights[m.flights.length - 1].price)} or less on ${m.also.length} more day${m.also.length > 1 ? "s" : ""} (not checked one by one): ` +
+        m.also.map((a) => `<a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(utcDay.format(local(a.day)))} ${fmtPrice(a.price)}</a>`).join(" · ");
+    }
+    $("#flights").innerHTML = m.flights.length
+      ? m.flights.map((f, i) => card(f, i)).join("")
+      : `<li class="nores">${m.days_priced ? "No single-ticket fares from trusted sellers found for this month yet. The hourly search keeps looking." : "Airlines haven't published fares this far out yet, or the first search hasn't reached this month."}</li>`;
+  }
+
+  function card(f, i) {
+    const segs = f.segments;
+    const first = segs[0], last = segs[segs.length - 1];
+    const air = segs.reduce((sum, s) => sum + (s.minutes || 0), 0);
+    const plus = dayDiff(first.dep, last.arr);
+    const best = f.offers[0];
+    const tags = [];
+    if (f.first && Date.now() - Date.parse(f.first) < 24 * 3600000) tags.push('<span class="tag new">NEW</span>');
+    if (f.was != null && f.was !== f.price) {
+      const d = f.price - f.was;
+      tags.push(`<span class="tag ${d < 0 ? "down" : "up"}" title="Was ${fmtPrice(f.was)} ${esc(ago(f.changed))}">${d < 0 ? "↓" : "↑"} ${fmtPrice(Math.abs(d))}</span>`);
+    }
+    const route = [];
+    route.push(point("start", first.dep, first.from, utcDay.format(local(first.dep))));
+    segs.forEach((s, k) => {
+      route.push(leg(s));
+      const next = segs[k + 1];
+      if (next) {
+        const wait = Math.round((local(next.dep) - local(s.arr)) / 60000);
+        const why = [];
+        if (dayDiff(s.arr, next.dep) > 0) why.push("overnight");
+        if (wait >= 12 * 60) why.push("long wait");
+        if (wait < 75) why.push("tight connection");
+        route.push(`<li class="stop"><span class="layover">Layover <span class="d">${dur(wait)}</span> in <b>${esc(city(s.to))}</b>
+          <span class="code">${esc(s.to)}</span>${why.length ? ` <span class="why">· ${why.join(" · ")}</span>` : ""}</span></li>`);
+      }
+    });
+    route.push(point("end", last.arr, last.to, utcDay.format(local(last.arr)) + (plus > 0 ? ` (+${plus} day${plus > 1 ? "s" : ""})` : "")));
+    const stops = segs.length - 1;
+    const sellers = f.offers.map((o, k) => `<a class="seller${k === 0 ? " cheap" : ""}" href="${esc(o.url)}" target="_blank" rel="noopener"
+        title="${o.name === "Priceline" ? "Opens Priceline's results for this day" : "Opens Google Flights' booking page for this exact trip, where " + esc(o.name) + " has a button to continue to its own site"}">
+        ${esc(o.name)} <span class="sp">${fmtPrice(o.price)}</span>${o.usd ? ` <span class="fine">${usd.format(o.usd)}</span>` : ""}</a>`).join("");
+    const viaUS = segs.slice(1).map((s) => s.from).filter((c) => US.has(c));
+    const usNote = viaUS.length ? `<div class="fine">Changes planes in the U.S. (${esc(viaUS.join(", "))}), which means going through U.S. immigration and customs, so you need to be allowed into the U.S. (Canadian citizens are; others may need a visa or ESTA).</div>` : "";
+    return `<li class="flight${i === 0 ? " first" : ""}">
+      <div class="fhead">
+        <span class="rank">#${i + 1}</span>
+        <div>
+          <a class="big" href="${esc(best.url)}" target="_blank" rel="noopener">${fmtPrice(f.price)}</a>
+          <div class="by">on <b>${esc(best.name)}</b>${best.fare ? " · " + esc(best.fare) : ""}${best.usd ? ` · charged as ${usd.format(best.usd)}` : ""}</div>
+          ${tags.length ? `<div class="tags">${tags.join("")}</div>` : ""}
+        </div>
+        <div class="total"><div class="t">${dur(f.minutes)}</div><div class="l">total trip · ${stops === 0 ? "nonstop" : stops + " stop" + (stops > 1 ? "s" : "")}</div>
+          <div class="l">${dur(air)} in the air</div></div>
+      </div>
+      <div class="dates">${esc(utcDay.format(local(first.dep)))} → ${esc(utcDay.format(local(last.arr)))}</div>
+      <ol class="route">${route.join("")}</ol>
+      <div class="sellers"><span class="lbl">Buy from</span>${sellers}${f.checked ? `<span class="fine checked">prices checked ${esc(ago(f.checked))}</span>` : ""}</div>
+      ${f.others && f.others.length ? `<div class="fine">Also listed by ${esc(f.others.join(", "))} (smaller agencies, not counted)</div>` : ""}
+      ${usNote}
+    </li>`;
+  }
+
+  function point(kind, stamp, code, day) {
+    return `<li class="pt ${kind}"><span class="time">${esc(utcTime.format(local(stamp)))}</span><span class="place">${esc(city(code))}</span><span class="code">${esc(code)}</span>
+      <div class="meta">${esc(day)}${place(code).airport ? " · " + esc(place(code).airport) : ""}</div></li>`;
+  }
+
+  function leg(s) {
+    const bits = [`${esc(airline(s.airline))} ${esc(s.airline)} ${esc(s.number)}`];
+    if (s.minutes) bits.push(dur(s.minutes));
+    if (s.aircraft) bits.push(esc(s.aircraft));
+    // "Endeavor Air DBA Delta Connection" -> "Endeavor Air"
+    if (s.operator) bits.push("operated by " + esc((D.airlines[s.operator] || s.operator).replace(/\s+(DBA|dba|d\/b\/a|as)\s.*$/, "")));
+    return `<li class="leg">✈ ${bits.join(" · ")}</li>`;
+  }
+
+  function select(month, focus) {
+    if (!months.some((m) => m.month === month)) return;
+    current = month;
+    S.month = month;
+    save();
+    if (location.hash.slice(1) !== month) history.replaceState(null, "", "#" + month);
+    document.querySelectorAll(".month").forEach((b) => {
+      const on = b.dataset.month === month;
+      b.setAttribute("aria-selected", on);
+      b.tabIndex = on ? 0 : -1;
+      if (on && focus) b.focus();
+      if (on) b.scrollIntoView({ block: "nearest", inline: "nearest" });
+    });
+    renderMonth();
+  }
+
+  function renderStatic() {
+    $("#title").textContent = `${D.route.from.city} → ${D.route.to.city} flights`;
+    document.title = `${D.route.from.city} to ${D.route.to.city} flights`;
+    $("#sub").innerHTML = `The ${D.per} cheapest one-way economy fares for one adult in each month, from ${esc(D.route.from.city)} (${esc(D.route.from.code)}) to ${esc(D.route.to.city)} (${esc(D.route.to.code)}).
+      One ticket for the whole trip, sold by the airline or a trusted travel site, with no airport changes. Prices link to where you can buy them.`;
+    const rules = [
+      ["Where the fares come from", "Google Flights (which lists the airlines' own prices and travel sites such as Expedia, CheapOair, FlightHub and JustFly when they sell the trip) and Priceline. Sites that block automated searches can't be read directly; they appear whenever Google lists them."],
+      ["What's left out", "Self-transfer trips (separate tickets where you collect your bags and check in again), layovers that change airports, layovers that switch to a domestic flight in a country you're only passing through (landing in Shanghai to fly on to Kunming means going through Chinese immigration and checking bags in again), and fares only offered by smaller agencies (they're named in small print under the trip)."],
+      ["How the ten are picked", "Google's fare calendar gives the lowest fare on every day of the month. The cheapest days are opened and their cheapest trips are checked one by one with the booking sites. A month is done when nothing unchecked could beat its tenth fare."],
+      ["How often", "A search starts every hour on the hour. The two cheapest days of each month are re-checked every hour, other days every few hours, and any day whose fare drops right away."],
+      ["Prices", "Canadian dollars, taxes and fees included, for one adult in economy, one way. Priceline charges in US dollars; those fares are converted at the Bank of Canada's daily rate" + (D.fx ? ` (${D.fx.rate.toFixed(4)} on ${esc(D.fx.date)})` : "") + ", and your card may add a fee. Fares change quickly; the seller's checkout shows the final price."],
+      ["Links", "A price opens Google Flights' booking page for that exact trip, which lists every seller with a button to their site. Priceline prices open Priceline's results for that day."],
+    ];
+    $("#rules").innerHTML = rules.map(([t, d]) => `<dt>${esc(t)}</dt><dd>${d}</dd>`).join("");
+    const foot = [];
+    if (D.problems && D.problems.length) foot.push("Last search: " + D.problems.map(esc).join("; ") + ". The board keeps the earlier results meanwhile.");
+    $("#foot").innerHTML = foot.join(" ");
+  }
+
+  function tick() {
+    $("#updated").textContent = ago(D.generated) + " (" + timeOnly.format(new Date(D.generated)) + ")";
+    let next = Date.parse(D.next);
+    while (next < Date.now() - 60000) next += 3600000; // searches start on the hour
+    const left = next - Date.now();
+    const inText = left > 3600000 ? Math.floor(left / 3600000) + " h " + Math.floor((left % 3600000) / 60000) + " min"
+      : Math.floor(left / 60000) + ":" + String(Math.floor((left % 60000) / 1000)).padStart(2, "0");
+    $("#countdown").textContent = timeOnly.format(new Date(next)) + (left > 0 ? " (in " + inText + ")" : " (starting)");
+    const hours = (Date.now() - Date.parse(D.generated)) / 3600000;
+    const banner = $("#stale");
+    banner.hidden = hours < 2.5;
+    if (!banner.hidden) banner.textContent = `This board hasn't updated for ${Math.round(hours)} hours, so the hourly search may be paused. The fares below may have changed.`;
+  }
+
+  function scheduleReload() {
+    // A search takes 10 to 25 minutes; check back once the next one should be done.
+    let wait = Date.parse(D.next) + 27 * 60000 - Date.now();
+    if (wait < 60000) wait = 10 * 60000;
+    setTimeout(() => {
+      try { sessionStorage.setItem(KEY + ":scroll", String(window.scrollY)); } catch (e) {}
+      location.reload();
+    }, wait);
+  }
+
+  $("#months").addEventListener("click", (e) => {
+    const b = e.target.closest(".month");
+    if (b) select(b.dataset.month);
+  });
+  $("#months").addEventListener("keydown", (e) => {
+    const i = months.findIndex((m) => m.month === current);
+    const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: months.length - 1 }[e.key];
+    if (to == null || to < 0 || to >= months.length) return;
+    e.preventDefault();
+    select(months[to].month, true);
+  });
+  window.addEventListener("hashchange", () => { const h = fromHash(); if (h && h !== current) select(h); });
+
+  renderStatic();
+  renderTabs();
+  select(current);
+  tick();
+  setInterval(tick, 1000);
+  scheduleReload();
+  try {
+    const y = sessionStorage.getItem(KEY + ":scroll");
+    sessionStorage.removeItem(KEY + ":scroll");
+    if (y) window.scrollTo(0, Number(y));
+  } catch (e) {}
+})();
+</script>
+</body>
+</html>

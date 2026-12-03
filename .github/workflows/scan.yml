@@ -58,6 +58,8 @@ jobs:
     if: github.event.schedule == '41 5 * * 1'
     runs-on: ubuntu-latest
     steps:
-      - run: gh workflow enable scan.yml --repo "$GITHUB_REPOSITORY"
+      - run: |
+          gh workflow enable scan.yml --repo "$GITHUB_REPOSITORY"
+          gh workflow enable flights.yml --repo "$GITHUB_REPOSITORY"
         env:
           GH_TOKEN: ${{ github.token }}

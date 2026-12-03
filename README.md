@@ -39,6 +39,56 @@ names the dealer.
 - Dealer sites are scanned at most once an hour (`scan_every_minutes`), not every 15 minutes.
 - A dealer site that fails to load keeps its cars on the board for up to 2 days.
 
+## Flight board
+
+The same website also has a flight board at `/flights` (behind the same password; the links in the bottom corner switch
+between the two boards). It lists the **10 cheapest flights on one route for each of the next 12 months**: one way,
+economy, one adult, in Canadian dollars with taxes. Pick a month at the top and the list switches at once.
+
+Each flight shows the departure, every layover (city, airport and how long), the arrival, the total trip time and time in
+the air, the flight numbers, and every trusted seller's price. Each price links to where it can be bought: Google Flights'
+booking page for that exact trip (it lists the airline and each travel site with a button through to them), or
+Priceline's results for that day.
+
+- **The route** is set in `flights.json` (`from` and `to`). To keep it out of this public repository and its public
+  run logs, delete those two lines and add a repository secret `FLIGHT_ROUTE` instead (*Settings* → *Secrets and
+  variables* → *Actions* → *New repository secret*), written like `YUL Montreal, LHR London`; on a PC, put `from` and
+  `to` in `flights.local.json`.
+- **What counts:** the whole trip on one ticket, sold by the airline itself or a well-known travel site (Expedia,
+  CheapOair, FlightHub, JustFly, Priceline, Trip.com and the like; the list is in `flightboard/sellers.py`).
+- **Left out:** self-transfer trips (separate tickets, where you collect your bags and check in again, as budget sites such
+  as Kiwi.com sell), layovers that change airports (land at Shanghai Pudong, leave from Hongqiao), layovers that switch to a
+  domestic flight in a country you're only passing through (Shanghai to Kunming means entering China and re-checking bags,
+  even on one ticket; see `flightboard/sellers.py`), and fares only offered by smaller agencies (they're named in small
+  print under the trip, not counted).
+- **Where fares come from:** Google Flights, which shows the airlines' own prices and the travel sites that sell each trip,
+  and Priceline. Expedia, CheapOair and most other travel sites block automated searches, so they're covered through
+  Google's list of sellers rather than read directly.
+- **How often:** a search starts every hour on the hour and takes 5 to 30 minutes. It re-checks each month's two cheapest
+  days every hour, other days every few hours, and any day whose fare drops at once. How it decides what to check is
+  described at the top of `flightboard/scan.py`.
+- **Badges:** NEW (made the board in the last day) and price moves since the flight was last seen. Each month also shows
+  how its cheapest fare moved in the last day.
+- Other settings in `flights.json`: how many months and flights, refresh intervals, request pacing and limits.
+
+### Make the flight search start on the hour (one-time, recommended)
+
+GitHub's own schedule often starts runs late or skips them, so the website starts the search itself at the top of every
+hour. It needs a GitHub token that may start workflows in this repository and nothing else:
+
+1. github.com → profile photo → *Settings* → *Developer settings* → *Personal access tokens* → *Fine-grained tokens* →
+   *Generate new token*. Name it `flight board`, pick an *Expiration* (up to a year; note when to renew it), and under
+   *Repository access* choose *Only select repositories* → this repository.
+2. *Permissions* → *Repository permissions* → *Actions* → **Read and write**. Nothing else is needed.
+   *Generate token* and copy it.
+3. In this repository: *Settings* → *Secrets and variables* → *Actions* → *New repository secret*, name
+   `GH_DISPATCH_TOKEN`, paste the token.
+4. *Actions* → *Deploy site* → *Run workflow*. From then on the search starts at :00 every hour. Without the token it
+   still runs on GitHub's schedule, just less reliably. When the token expires, make a new one and repeat steps 3 and 4.
+
+Search right now: *Actions* → *Flight search* → *Run workflow*. On a PC: `python flights.py --force` writes
+`flights.html` (open it in a browser); `python flights.py --render-only` rebuilds the page from saved results.
+
 ## Website (password-protected, runs 24/7)
 
 Everything runs in the cloud; no PC needs to be on.
@@ -47,6 +97,8 @@ Everything runs in the cloud; no PC needs to be on.
   sets a 30-day sign-in cookie, and changing the password signs everyone out. Search engines are told not to index it.
 - **Scans:** GitHub Actions (`.github/workflows/scan.yml`) runs `run.py` every 15 minutes, then `cloud_sync.py` stores the
   new board and its history in the site's Cloudflare KV storage.
+- **Flights:** `.github/workflows/flights.yml` runs `flights.py` every hour and stores `flights.html` the same way
+  (see [Flight board](#flight-board)).
 - **Deploys:** `.github/workflows/deploy-site.yml` publishes the Worker. It runs when `site/` changes, or by hand.
 - **Carpages** is switched off (`config.json`): its bot shield blocks cloud servers. Most of its cars are also on the other sites.
 
@@ -96,6 +148,9 @@ Everything runs in the cloud; no PC needs to be on.
 - `carboard/sources/`: one module per site. `carboard/targets.py`: the matching rules. `carboard/dealers.json`: the Ontario dealers.
 - `data/state.json`: listing history (first seen, price changes). `data/geocache.json`: city coordinates.
 - `logs/run.log`: what each run did, including any site that failed.
+- `flights.py`: one flight search (writes `flights.html`). `flightboard/`: Google Flights and Priceline readers
+  (`google.py`, `priceline.py`), the seller rules (`sellers.py`), the search itself (`scan.py`) and the page.
+- `data/flights_state.json`: the flight search's saved results. `logs/flights.log`: what each search did.
 
 Sites not covered: Facebook Marketplace (needs a login), Clutch.ca, websites of dealers outside Ontario and of independent used-car
 lots (their cars are syndicated to the sites above), Canada Drives (no longer lists its own inventory).
