@@ -1,10 +1,10 @@
-"""Search for the cheapest flights on the flight board's route, month by month, and rebuild flights.html.
+"""Search for the cheapest round trips on the flight board's route, month by month, and rebuild flights.html.
 
-    python flights.py                # the hourly search (skips itself if another started in the last 40 minutes)
+    python flights.py                # the hourly search (one per clock hour: skips itself if one already started)
     python flights.py --force        # search now anyway
     python flights.py --render-only  # rebuild flights.html from the saved results without searching
 
-Settings are in flights.json. The route can instead come from flights.local.json (on a PC) or the FLIGHT_ROUTE
+Settings are in flights.json (trip length: "stay_days"). The route can instead come from flights.local.json (on a PC) or the FLIGHT_ROUTE
 secret the GitHub workflow passes in, e.g. "YUL Montreal, LHR London", to keep it out of the public code and logs.
 How the search works is described in flightboard/scan.py.
 """
@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
 from flightboard import render  # noqa: E402
-from flightboard.scan import Scan, iso, parse, utc_now  # noqa: E402
+from flightboard.scan import VERSION, Scan, iso, parse, utc_now  # noqa: E402
 
 DATA = ROOT / "data"
 STATE = DATA / "flights_state.json"
@@ -57,11 +57,11 @@ def main():
 
 def run(config, args):
     state = json.loads(STATE.read_text(encoding="utf-8")) if STATE.exists() else {}
-    route = [config["from"]["code"], config["to"]["code"]]
-    if state.get("route") and state["route"] != route and not args.render_only:
-        log.info("the route changed; starting over")
+    search = {"version": VERSION, "route": [config["from"]["code"], config["to"]["code"]], "stay": list(config["stay_days"])}
+    if state and any(state.get(k) != v for k, v in search.items()):
+        log.info("the saved results are for another route, trip length or version of the search; starting over")
         state = {}
-    state["route"] = route
+    state.update(search)
     if args.render_only:
         if "board" not in state:
             log.error("no saved results yet; run a search first")
@@ -71,9 +71,13 @@ def run(config, args):
         return 0
     now = utc_now()
     last = (state.get("last_run") or {}).get("started")
-    if last and not args.force and now - parse(last) < datetime.timedelta(minutes=config["skip_if_ran_within_minutes"]):
-        log.info("the last search started at %s, less than %d minutes ago; skipping", last, config["skip_if_ran_within_minutes"])
-        return 0
+    if last and not args.force:
+        # The site starts a search on the hour and GitHub's fallback schedule a few minutes later (often much
+        # later, or queued behind the first): one search per clock hour, and never two within a few minutes.
+        same_hour = parse(last).replace(minute=0, second=0) == now.replace(minute=0, second=0)
+        if same_hour or now - parse(last) < datetime.timedelta(minutes=config["skip_if_ran_within_minutes"]):
+            log.info("a search already started at %s; skipping this one", last)
+            return 0
     started = time.monotonic()
     minutes = args.minutes or config["max_minutes"]
     scan = Scan(config, state, now=now, deadline=started + minutes * 60)
@@ -84,7 +88,7 @@ def run(config, args):
         "finished": iso(utc_now()),
         "next": iso(next_hour),
         "seconds": round(time.monotonic() - started, 1),
-        "requests": {"google": scan.google.requests, "priceline": scan.pcln.requests},
+        "requests": {"google": scan.google.requests},
         "counts": scan.counts,
         "problems": sorted(set(scan.problems)),
     }
@@ -95,8 +99,8 @@ def run(config, args):
     tmp.replace(STATE)
     render.write(BOARD, months, state, config, run_info)
     shown = {m["month"]: (len(m["flights"]), m["flights"][0]["price"] if m["flights"] else None) for m in months}
-    log.info("flight board updated in %.0fs (%s; %d Google and %d Priceline requests): %s", run_info["seconds"],
-             ", ".join(f"{v} {k}" for k, v in scan.counts.items()), scan.google.requests, scan.pcln.requests, shown)
+    log.info("flight board updated in %.0fs (%s; %d Google requests): %s", run_info["seconds"],
+             ", ".join(f"{v} {k}" for k, v in scan.counts.items()), scan.google.requests, shown)
     for problem in run_info["problems"]:
         log.warning("problem: %s", problem)
     return 0
