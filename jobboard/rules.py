@@ -220,9 +220,9 @@ _UNITS = (("hour", r"\bhour(?:ly)?\b|\bhr\b|/\s*h\b|\bheure\b", HOURS_A_YEAR), (
           ("two weeks", r"\bbi-?weekly\b", 26), ("week", r"\bweek(?:ly)?\b", 52), ("month", r"\bmonth(?:ly)?\b", 12),
           ("year", r"\byear(?:ly)?\b|\byr\b|\bannual(?:ly)?\b|\bannum\b|\bpar an(?:nee)?\b", 1))
 _ABOUT_PAY = re.compile(r"salar|\bpay\b|\bpays\b|\bpaid\b|compensation|\bwages?\b|remunerat|\brange\b|\brate\b|\bhourly\b|\bannual|\bearn|"
-                        r"per (?:hour|year|annum)|an hour|a year|/ ?(?:hr|hour|year|yr)\b|yearly|salaire", re.I)
+                        r"per (?:hour|year|annum)|an hour|a year|/ ?(?:hr|hour|year|yr)\b|yearly|salaire|r[eé]mun[eé]r|\btaux horaire", re.I)
 _NOT_PAY_BEFORE = re.compile(r"(?:bonus|allowance|budgets?|revenues?|valued?|worth|referral|reimburse\w*|spending|account|premium|discount|"
-                             r"wellness|fitness|coverage|insurance|contribut\w+|projects?)\b[^$]{0,30}$", re.I)
+                             r"wellness|fitness|coverage|insurance|contribut\w+|projects?|allocations?|primes?|remboursements?)\b[^$]{0,30}$", re.I)
 _NOT_PAY_AFTER = re.compile(r"^\s*(?:million|billion|m\b|mm\b|b\b|sign|bonus|referral|allowance|premium|deductible)", re.I)
 _EXTRAS_AFTER = re.compile(r"^[^$.]{0,45}\b(?:allowance|reimburse\w*|bonus|subsidy|credit|account|gift|donation|deductible)\b", re.I)  # "$250 annual shoe allowance"
 _PROVINCES = re.compile(r"\b(?:AB|BC|MB|NB|NL|NS|NT|NU|ON|PE|PEI|QC|SK|YT|Alberta|British Columbia|Manitoba|New Brunswick|Newfoundland|"
@@ -234,12 +234,15 @@ def pay(text, shown_as_pay=False):
 
     shown_as_pay: the site itself labels this text as the pay, so no words around it are needed to tell."""
     text = " ".join(tidy(text).split())
-    found, end = [], 0
+    found, end, table = [], 0, None  # end: where the last amount ended; table: the same for the last row of a list by province
     for match in [*_PAY.finditer(text), *_BARE_PAY.finditer(text)]:
         groups = match.groupdict()
         low, high = _amount(groups["a"] or groups.get("fa")), _amount(groups["b"])
         if low is None:
             continue
+        provinces = set(_PROVINCES.findall(text[max(end, match.start() - 80):match.start()]))
+        next_row = bool(provinces) and table is not None and match.start() - table < 60
+        end = match.end()
         if groups.get("ak") or (groups.get("bk") and low < 1000):
             low *= 1000
         if high is not None and (groups.get("bk") or (groups.get("ak") and high < 1000)):
@@ -251,18 +254,18 @@ def pay(text, shown_as_pay=False):
         if not unit or _NOT_PAY_AFTER.search(after) or (high is None and _EXTRAS_AFTER.search(after)):
             continue
         near = before[-60:] + " " + after[:30]
-        if not shown_as_pay and (not _ABOUT_PAY.search(before + " " + after[:40]) or (_NOT_PAY_BEFORE.search(before[-50:]) and not _ABOUT_PAY.search(before[-25:]))):
+        if not (shown_as_pay or next_row) and (not _ABOUT_PAY.search(before + " " + after[:40]) or (_NOT_PAY_BEFORE.search(before[-50:]) and not _ABOUT_PAY.search(before[-25:]))):
             continue
         if high is None:
             if re.search(r"\b(?:up to|maximum(?: of)?|max)\s*$", before, re.I):
                 low, high = None, low
             elif not (groups.get("plus") or re.search(r"\b(?:from|starting (?:at|from)|starts at|minimum(?: of)?|at least)\s*$", before, re.I)):
-                if not shown_as_pay and not _ABOUT_PAY.search(near):
+                if not (shown_as_pay or next_row) and not _ABOUT_PAY.search(near):
                     continue
                 high = low
-        label = text[max(end, match.start() - 80):match.start()]
-        end = match.end()
-        found.append(({"low": low, "high": high, "unit": unit}, set(_PROVINCES.findall(label))))
+        if provinces:
+            table = match.end()
+        found.append(({"low": low, "high": high, "unit": unit}, provinces))
     # Some employers list a range per province: take Ontario's.
     ours = [p for p, provinces in found if provinces & {"ON", "Ontario"}] or [p for p, provinces in found if not provinces]
     if not ours:

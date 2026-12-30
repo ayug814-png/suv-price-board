@@ -144,6 +144,11 @@ class Pay(unittest.TestCase):
         table = ("Annual salary ranges (CAD): AB, BC, NT, NU, SK & YT: $126,000 - $166,900\nMB & ON: $114,900 - $158,300\nNB, NL, NS, PEI & QC: $113,800 - $151,100")
         self.check(table, 114900, 158300)
         self.assertIsNone(rules.pay("Annual salary range AB & BC: $126,000 - $166,900"))
+        # In French, nothing right next to Ontario's row says that it's about pay.
+        self.check("Rémunération\nFourchettes salariales annuelles en dollars canadiens :\nAB, BC, NT, NU, SK & YT : 106,800 $ - 141,400 $\nMB & ON : 97,400 $ - 134,100 $\n"
+                   "NB, NL, NS, PEI & QC : 96,400 $ - 128,100 $\nDivulgation : Le salaire final attribué à ce poste peut différer", 97400, 134100)
+        self.check("Salary by province\nAlberta: $100,000 - $120,000\nBritish Columbia: $101,000 - $121,000\nManitoba: $102,000 - $122,000\nQuebec: $103,000 - $123,000\nOntario: $104,000 - $124,000", 104000, 124000)
+        self.check("Salary: Ontario: $95,000 - $115,000. Signing bonus $5,000 - $10,000 in Alberta", 95000, 115000)
 
     def test_shown_by_a_site(self):
         self.check("CA$124,000.00–CA$159,000.00 yearly", 124000, 159000, shown_as_pay=True)
@@ -156,7 +161,7 @@ class Pay(unittest.TestCase):
 
     def test_other_money_isnt_pay(self):
         for text in ("AECOM is a Fortune 500 firm that had revenue of $16.1 billion in fiscal year 2025.", "$5000 Sign On Bonus", "Health spending account of $1,000 per year", "Managing projects worth $50,000 to $500,000",
-                     "Leading a $25 million project", "$250 Annual Safety Shoe allowance", "Competitive pay. $500 annual wellness account", "", None):
+                     "Leading a $25 million project", "$250 Annual Safety Shoe allowance", "Rémunération et avantages : Allocation annuelle de 250 $ pour les bottes de sécurité", "Competitive pay. $500 annual wellness account", "", None):
             self.assertIsNone(rules.pay(text), text)
 
     def test_from_data(self):
