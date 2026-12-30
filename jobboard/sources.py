@@ -93,7 +93,7 @@ def job_posting(page):
 class Source:
     own = True  # an employer's own careers site; False for a job site with many employers' ads
     complete = True  # it lists all the employer's jobs, so an ad elsewhere that it doesn't have is closed or a reworded copy
-    rotates = False  # it shows different ads each time, so one that's missing now isn't necessarily closed
+    keeps = None  # how long to keep an ad that's no longer listed, for a site that shows different ones each time
 
     def __init__(self, id, name, home):
         self.id, self.name, self.home = id, name, home
@@ -146,7 +146,7 @@ class JobsInTheNorth(Source):
 
 class Talent(Source):
     own = complete = False
-    rotates = True
+    keeps = timedelta(days=3)
 
     def search(self, web):
         ads = {}
@@ -474,9 +474,19 @@ SOURCES = [
     Oracle("wsp", "WSP", "emit.fa.ca3.oraclecloud.com", "CX_2001"),
 ]
 
-# Big sites that don't let a program search them. The board links to a search on each instead.
+# Big sites that don't let a program search them. The board links to a search on each instead, and reads the job alerts that
+# two of them email (see alerts.py).
 SEARCH_YOURSELF = {
     "Indeed": "https://ca.indeed.com/jobs?" + urlencode({"q": "mechanical (engineer or designer)", "l": "Greater Sudbury, ON", "radius": 100, "sort": "date"}),
     "LinkedIn": "https://www.linkedin.com/jobs/search/?" + urlencode({"keywords": "mechanical engineer OR mechanical designer", "location": "Greater Sudbury, Ontario, Canada", "sortBy": "DD"}),
     "Workopolis": "https://www.workopolis.com/search?" + urlencode({"q": "mechanical", "l": "Greater Sudbury, ON"}),
 }
+
+
+class Alerts(Source):
+    """Job alert emails from a site in SEARCH_YOURSELF. Each names a job once, when it's new, and nothing tells when it closes."""
+    own = complete = False
+    keeps = timedelta(days=21)
+
+
+ALERTS = [Alerts("indeed", "Indeed alert emails", SEARCH_YOURSELF["Indeed"]), Alerts("linkedin", "LinkedIn alert emails", SEARCH_YOURSELF["LinkedIn"])]

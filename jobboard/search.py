@@ -3,6 +3,7 @@
 Everything it learns stays in `state` (data/jobs_state.json, kept in the website's storage between searches):
     searched  when the last search ran
     lists     each site's last list of ads, so a site that's down for a while doesn't empty the board
+    mailed    when the last job alert email from each site was sent
     problems  the sites the last search couldn't read, and why
     read      the ads that have been read in full, so they aren't fetched again every four hours
     seen      when each job was first found, for the "New" mark
@@ -15,12 +16,11 @@ from statistics import median
 from zoneinfo import ZoneInfo
 
 from . import rules
-from .sources import SOURCES
+from .sources import ALERTS, SOURCES, ad, kept
 from .web import Blocked, Failed, Gone, host_of
 
 HERE = ZoneInfo("America/Toronto")  # Sudbury's time zone
 KEEP_LISTS = timedelta(days=3)  # how long a site's last list stands in for it while it can't be read
-KEEP_ADS = timedelta(days=3)  # how long an ad stays after a site that shows different ads each time last showed it
 READ_AGAIN = timedelta(hours=20)  # an ad is read again after this long, in case it changed
 NEW_FOR = timedelta(hours=24)  # how long a job is marked as new
 TOO_OLD = timedelta(days=90)  # job sites keep some ads for years; employers' own sites have no limit
@@ -38,8 +38,10 @@ EMPLOYERS = [
 JOB_SITES = r"^(?:careermine|jobleads|jobillico|indeed|talent(?:\.com)?|careerbeacon|eluta|confidential|jobs in .*|)$"  # shown as the "employer" of some ads
 
 
-def search(state, web, now, log=print):
-    """Search every site once. Updates `state` and returns the jobs for the board (see board())."""
+def search(state, web, now, log=print, mail=()):
+    """Search every site once. Updates `state` and returns the jobs for the board (see board()).
+
+    mail: the job alert emails that came in since the last search, as alerts.read() gives them."""
     lists, before = state.setdefault("lists", {}), state.get("problems", {})
     state["problems"] = {}
     with ThreadPoolExecutor(len(SOURCES)) as pool:
@@ -47,16 +49,23 @@ def search(state, web, now, log=print):
             if why:
                 state["problems"][source.id] = {"why": why, "since": before.get(source.id, {}).get("since", stamp(now))}
             else:
-                shown = {found["url"] for found in ads}
-                missing = [found for found in lists.get(source.id, {}).get("ads", []) if source.rotates and found["url"] not in shown and now - when(found["seen"]) <= KEEP_ADS]
-                lists[source.id] = {"at": stamp(now), "ads": [{**found, "seen": stamp(now)} for found in ads] + missing}
+                lists[source.id] = _list_now(source, ads, lists, now)
             log(f"{source.name}: {why or f'{len(ads)} matching ads'}")
     if len(state["problems"]) == len(SOURCES):
         raise Failed("no site could be read, so the board stays as it was")
+    for source in ALERTS:
+        emails = [email for email in mail if email["site"] == source.id]
+        ads = list({found["url"]: found for found in kept(ad(**job) for email in emails for job in email["jobs"] or [])}.values())
+        lists[source.id] = _list_now(source, ads, lists, now)
+        if emails:
+            state.setdefault("mailed", {})[source.id] = stamp(max(email["sent"] for email in emails))
+        if any(email["jobs"] is None for email in emails):
+            state["problems"][source.id] = {"why": "an email has a layout this program doesn't know", "since": before.get(source.id, {}).get("since", stamp(now))}
+        log(f"{source.name}: {len(emails)} new, {len(ads)} matching ads{', one or more unreadable' if source.id in state['problems'] else ''}")
     first_search = not state.get("searched")
     state["searched"] = stamp(now)
 
-    current = [source for source in SOURCES if source.id in lists and now - when(lists[source.id]["at"]) <= KEEP_LISTS]
+    current = [source for source in [*SOURCES, *ALERTS] if source.id in lists and now - when(lists[source.id]["at"]) <= KEEP_LISTS]
     complete = {employer(source.name)[0] for source in current if source.own and source.complete}
     jobs, skipped = combine([(source, found) for source in current for found in lists[source.id]["ads"]], complete)
     with ThreadPoolExecutor(12) as pool:
@@ -70,6 +79,13 @@ def search(state, web, now, log=print):
         _remember(job, state, now, first_search)
     _forget(state, now)
     return board(listed, state, now)
+
+
+def _list_now(source, ads, lists, now):
+    """The source's list after this search: the ads it showed, and earlier ones that it may still have."""
+    shown = {found["url"] for found in ads}
+    earlier = [found for found in lists.get(source.id, {}).get("ads", []) if source.keeps and found["url"] not in shown and now - when(found["seen"]) <= source.keeps]
+    return {"at": stamp(now), "ads": [{**found, "seen": stamp(now)} for found in ads] + earlier}
 
 
 def _search_one(source, web):
@@ -131,7 +147,9 @@ def _trust(source, found):
         return 0
     if source.id == "jobsinthenorth":  # links to the original ad
         return 3 if "indeed." in found["url"] else 1
-    return {"talent": 2, "jobbank": 4, "trabajo": 5}.get(source.id, 6)
+    if source.id == "indeed":  # the link to a paid ad is only a search for it
+        return 5 if "jk=" in found["url"] else 6
+    return {"talent": 2, "jobbank": 4, "linkedin": 5, "trabajo": 7}.get(source.id, 8)
 
 
 def _read(job, state, web, now):
@@ -214,7 +232,7 @@ def describe(job):
 
 
 def host_name(url):
-    names = {"indeed": "Indeed", "careerbeacon": "CareerBeacon", "eluta": "Eluta", "talent": "Talent.com", "trabajo": "Trabajo", "jobbank": "Job Bank",
+    names = {"indeed": "Indeed", "linkedin": "LinkedIn", "careerbeacon": "CareerBeacon", "eluta": "Eluta", "talent": "Talent.com", "trabajo": "Trabajo", "jobbank": "Job Bank",
              "jobillico": "Jobillico", "agilus": "Agilus"}
     return next((name for part, name in names.items() if f"{part}." in host_of(url)), host_of(url))
 

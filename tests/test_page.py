@@ -15,8 +15,8 @@ def job(**more):
             "links": [{"name": "Acme", "url": "https://acme.example/1"}], **more}
 
 
-def draw(*show, maybe=(), problems=None, lists=None, **counts):
-    state = {"searched": "2026-12-30T20:00:00+00:00", "problems": problems or {}, "lists": lists or {}, "board": {"show": list(show), "maybe": list(maybe), "years": 0, "pay": 0, "closed": 0, **counts}}
+def draw(*show, maybe=(), problems=None, lists=None, mailed=None, **counts):
+    state = {"searched": "2026-12-30T20:00:00+00:00", "problems": problems or {}, "lists": lists or {}, "mailed": mailed or {}, "board": {"show": list(show), "maybe": list(maybe), "years": 0, "pay": 0, "closed": 0, **counts}}
     return page.render(state, NOW)
 
 
@@ -61,6 +61,17 @@ class Page(unittest.TestCase):
         shown = text(draw(job(), problems={"talent": {"why": "talent.com turns robots away (HTTP 403)", "since": "2026-12-29T16:00:00+00:00"}}, lists={"talent": {"at": "2026-12-29T12:00:00+00:00", "ads": []}}))
         self.assertIn("Couldn't read Talent.com this time.", shown)
         self.assertIn("Talent.com : couldn't be read since Dec 29 at 11 a.m. (talent.com turns robots away (HTTP 403)); last read Dec 29 at 7 a.m.", shown)
+
+    def test_alert_emails(self):
+        before = text(draw(job()))
+        self.assertIn("Jobs from their alert emails show above once those are set up.", before)
+        self.assertNotIn("LinkedIn alert emails", before)
+        after = text(draw(job(), mailed={"linkedin": "2026-12-30T04:30:00+00:00"}, lists={"linkedin": {"at": "2026-12-30T20:00:00+00:00", "ads": [{}, {}]}}))
+        self.assertIn("Jobs from their alert emails show above. Last email: LinkedIn on Dec 29.", after)
+        self.assertIn("LinkedIn alert emails : 2 matching ads", after)
+        self.assertNotIn("Indeed alert emails", after)
+        problem = text(draw(job(), mailed={"linkedin": "2026-12-30T04:30:00+00:00"}, problems={"linkedin": {"why": "a new layout", "since": "2026-12-30T20:00:00+00:00"}}))
+        self.assertIn("LinkedIn alert emails : some couldn't be read (a new layout)", problem)
 
     def test_the_worker_can_add_its_parts(self):
         shown = draw(job())

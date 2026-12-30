@@ -12,11 +12,12 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from jobboard import page, search
+from jobboard import alerts, page, search
 from jobboard.web import Failed, Web
 
 ROOT = Path(__file__).resolve().parent
 STATE = ROOT / "data" / "jobs_state.json"
+MAIL = ROOT / "data" / "mail"  # job alert emails that came in since the last search, one file each
 BOARD = ROOT / "jobs.html"
 
 
@@ -30,12 +31,14 @@ def main(options):
         sys.exit(__doc__)
     state = json.loads(STATE.read_text(encoding="utf-8")) if STATE.exists() else {}
     now = datetime.now(timezone.utc)
+    mail = {}
     if "--page" not in options:
         if "--force" not in options and state.get("searched") and slot(search.when(state["searched"])) == slot(now):
             print("A search already ran in this 4-hour slot.")
             return
+        mail = {path: alerts.read(path.read_bytes()) for path in sorted(MAIL.glob("*.eml"))}
         try:
-            state["board"] = search.search(state, Web(), now)
+            state["board"] = search.search(state, Web(), now, mail=list(filter(None, mail.values())))
         except Failed as e:
             sys.exit(f"The search failed: {e}")
         shown = state["board"]
@@ -44,6 +47,9 @@ def main(options):
         sys.exit("There's no earlier search to draw the page from.")
     save(STATE, json.dumps(state, ensure_ascii=False, separators=(",", ":")))
     save(BOARD, page.render(state, now))
+    for path, email in mail.items():
+        if not email or email["jobs"] is not None:  # one that couldn't be read stays for a later version of alerts.py
+            path.unlink()
 
 
 def save(path, text):

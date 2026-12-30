@@ -12,8 +12,8 @@ LONG = "A mechanical role on mining projects in Sudbury. " * 50  # a full ad, no
 
 
 class FakeSource:
-    def __init__(self, id, name, ads=(), own=True, complete=True, rotates=False, details=None):
-        self.id, self.name, self.own, self.complete, self.rotates = id, name, own, own and complete, rotates
+    def __init__(self, id, name, ads=(), own=True, complete=True, keeps=None, details=None):
+        self.id, self.name, self.own, self.complete, self.keeps = id, name, own, own and complete, keeps
         self.ads, self.details, self.problem, self.reads = list(ads), details or {}, None, []
 
     def search(self, web):
@@ -34,10 +34,10 @@ def job(title, employer, url, where="Sudbury, ON", **more):
 
 
 class SearchCase(unittest.TestCase):
-    def run_search(self, *sources, state=None, now=NOW):
+    def run_search(self, *sources, state=None, now=NOW, mail=()):
         self.state = {} if state is None else state
         with mock.patch.object(search, "SOURCES", list(sources)):
-            return search.search(self.state, web=None, now=now, log=lambda line: None)
+            return search.search(self.state, web=None, now=now, log=lambda line: None, mail=mail)
 
     def titles(self, result, part="show"):
         return [f"{job['employer']}: {job['title']}" for job in result[part]]
@@ -183,7 +183,7 @@ class Remembering(SearchCase):
 
     def test_an_ad_a_changing_list_leaves_out_stays_until_its_page_is_gone(self):
         text = {"text": LONG + "\n5 years of experience\nSalary: $120,000 a year"}
-        site = FakeSource("talent", "Talent.com", [job("Mechanical Engineer", "Other", "https://t/1")], own=False, rotates=True, details={"https://t/1": text})
+        site = FakeSource("talent", "Talent.com", [job("Mechanical Engineer", "Other", "https://t/1")], own=False, keeps=timedelta(days=3), details={"https://t/1": text})
         self.run_search(site)
         site.ads = []
         for hours in (4, 8):
@@ -213,6 +213,48 @@ class Remembering(SearchCase):
         self.source.problem = KeyError("Title")
         self.run_search(self.source, FakeSource("other", "Other"), state=self.state)
         self.assertIn("couldn't be read", self.state["problems"]["jlr"]["why"])
+
+
+class AlertEmails(SearchCase):
+    """Emails as alerts.read() gives them. There's no web in these tests, so they'd fail if a page was fetched for one."""
+
+    def setUp(self):
+        self.site = FakeSource("site", "Some site", own=False)
+
+    def email(self, *found, site="linkedin", sent=NOW):
+        return {"site": site, "sent": sent, "jobs": [{"title": title, "employer": employer, "where": where, "url": url, "pay": None} for title, employer, where, url in found]}
+
+    def test_their_jobs_stay_three_weeks(self):
+        mail = [self.email(("Mechanical Engineer", "Acme", "Lively, ON", "https://www.linkedin.com/jobs/view/1/"), ("Mechanical Engineer", "Acme", "Toronto, ON", "https://www.linkedin.com/jobs/view/2/")),
+                self.email(("Mechanical Designer", "Acme", "Sudbury, ON", "https://ca.indeed.com/viewjob?jk=1"), site="indeed", sent=NOW - timedelta(hours=9))]
+        shown = self.run_search(self.site, mail=mail)["show"]
+        self.assertEqual({(job["title"], job["place"], job["links"][0]["name"], job["read"]) for job in shown}, {("Mechanical Engineer", "Lively", "LinkedIn", False), ("Mechanical Designer", "Sudbury", "Indeed", False)})
+        mailed = {"linkedin": "2026-12-30T20:00:00+00:00", "indeed": "2026-12-30T11:00:00+00:00"}
+        self.assertEqual(self.state["mailed"], mailed)
+        self.assertEqual(len(self.run_search(self.site, state=self.state, now=NOW + timedelta(days=21))["show"]), 2)
+        self.assertEqual(len(self.run_search(self.site, state=self.state, now=NOW + timedelta(days=21, hours=4))["show"]), 0)
+        self.assertEqual(self.state["mailed"], mailed)
+
+    def test_a_job_in_several_emails_is_listed_once(self):
+        paid, plain = "https://ca.indeed.com/jobs?q=Mechanical+Engineer+Acme", "https://ca.indeed.com/viewjob?jk=1"
+        shown, = self.run_search(self.site, mail=[self.email(("Mechanical Engineer", "Acme", "Sudbury, ON", url), site="indeed") for url in (paid, plain, paid)])["show"]
+        self.assertEqual([found["url"] for found in self.state["lists"]["indeed"]["ads"]], [paid, plain])
+        self.assertEqual([link["url"] for link in shown["links"]], [plain])
+
+    def test_a_job_on_another_site_gets_one_more_link(self):
+        self.site.id, self.site.ads = "talent", [job("Mechanical Engineer", "Acme Ltd.", "https://a.example/1")]
+        shown, = self.run_search(self.site, mail=[self.email(("Mechanical Engineer", "Acme", "Sudbury, ON", "https://www.linkedin.com/jobs/view/1/"))])["show"]
+        self.assertEqual([link["url"] for link in shown["links"]], ["https://a.example/1", "https://www.linkedin.com/jobs/view/1/"])
+
+    def test_a_job_that_left_the_employers_own_list_is_closed(self):
+        mail = [self.email(("Mechanical Engineer", "Vale Base Metals", "Sudbury, ON", "https://www.linkedin.com/jobs/view/1/"))]
+        self.assertEqual(self.titles(self.run_search(FakeSource("vale", "Vale"), mail=mail)), [])
+
+    def test_an_email_that_cannot_be_read_is_reported(self):
+        self.run_search(self.site, mail=[self.email(site="indeed"), {"site": "linkedin", "sent": NOW, "jobs": None}])
+        self.assertEqual(list(self.state["problems"]), ["linkedin"])
+        self.run_search(self.site, state=self.state)
+        self.assertEqual(self.state["problems"], {})
 
 
 class Names(unittest.TestCase):

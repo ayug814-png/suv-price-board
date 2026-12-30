@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 
 from . import rules
 from .search import HERE, when
-from .sources import NO_ROBOTS, SEARCH_YOURSELF, SOURCES
+from .sources import ALERTS, SEARCH_YOURSELF, SOURCES
 
 EVERY = 4  # hours between searches; site/wrangler.toml and .github/workflows/jobs.yml start them
 MIN = f"${rules.MIN_PAY:,}"
@@ -40,7 +40,7 @@ def render(state, now):
 </main>
 <section class="yourself">
 <h2>Check these yourself</h2>
-<p>These sites don't let a program search them. Each link opens the same search there.</p>
+<p>These sites don't let a program search them. Each link opens the same search there. {_mailed(state)}</p>
 <p class="buttons">{" ".join(f'<a href="{escape(url)}" target="_blank" rel="noopener noreferrer">{escape(name)}</a>' for name, url in SEARCH_YOURSELF.items())}</p>
 </section>
 <footer>
@@ -57,6 +57,7 @@ def render(state, now):
 <li>Jobs are left out when even the top of their pay range is under {MIN}. Hourly pay is compared at {rules.HOURS_A_YEAR:,} hours a year.</li>
 <li>Pay marked “Estimate” wasn't in the ad. It's the middle of what earlier posts paid for the same kind of job: that employer's own posts first, then everyone's.</li>
 <li>One job often has several ads. They're shown as one, with the employer's own ad first.</li>
+<li>Jobs from alert emails stay for three weeks after the email, since nothing tells when they close.</li>
 </ul>
 </details>
 </footer>
@@ -131,7 +132,7 @@ def _left_out(board):
 
 
 def _problems(state):
-    down = [source.name for source in SOURCES if source.id in state["problems"]]
+    down = [source.name for source in [*SOURCES, *ALERTS] if source.id in state["problems"]]
     if not down:
         return ""
     names = down[0] if len(down) == 1 else f"{', '.join(down[:-1])} and {down[-1]}"
@@ -140,15 +141,28 @@ def _problems(state):
 
 def _sources(state):
     lines = []
-    for source in SOURCES:
+    for source in [*SOURCES, *ALERTS]:
         last, problem = state["lists"].get(source.id), state["problems"].get(source.id)
-        if problem:
+        if source in ALERTS and source.id not in state.get("mailed", {}):
+            continue  # they aren't set up yet
+        if problem and source in ALERTS:
+            status = f"some couldn't be read ({escape(problem['why'])})"
+        elif problem:
             status = f"couldn't be read since {moment(when(problem['since']))} ({escape(problem['why'])})" + (f"; last read {moment(when(last['at']))}" if last else "")
         else:
             count = len(last["ads"]) if last else 0
             status = f"{count or 'no'} matching {plural(count, 'ad')}"
         lines.append(f'<li{" class=bad" if problem else ""}>{_link(source.home, source.name)}: {status}</li>')
     return "\n".join(lines)
+
+
+def _mailed(state):
+    """What became of the job alerts that these sites email."""
+    came = [f"{name} on {date(when(at).astimezone(HERE).strftime('%Y-%m-%d'), when(state['searched']))}"
+            for name, at in ((source.name.removesuffix(" alert emails"), state.get("mailed", {}).get(source.id)) for source in ALERTS) if at]
+    if not came:
+        return "Jobs from their alert emails show above once those are set up."
+    return f"Jobs from their alert emails show above. Last email: {', '.join(came)}."
 
 
 def _link(url, text):

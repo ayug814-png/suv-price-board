@@ -1,7 +1,7 @@
 """Moves the board's files to and from the site's Cloudflare KV storage. The GitHub workflows run it:
 
-    python cloud_sync.py pull             # fetch what earlier searches remembered
-    python cloud_sync.py push             # store the new memory and the new board
+    python cloud_sync.py pull             # fetch what earlier searches remembered, and new job alert emails
+    python cloud_sync.py push             # store the new memory and the new board, and delete the emails that were read
     python cloud_sync.py configure-site   # point site/wrangler.toml at the storage and BOARD_DOMAIN, before deploying
     python cloud_sync.py workers-subdomain   # make sure Cloudflare can run the site's timer, before deploying
 
@@ -21,7 +21,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "data"
-HASHES = DATA / ".pulled.json"
+PULLED = DATA / ".pulled.json"
+MAIL = DATA / "mail"
 NAMESPACE = "suv-price-board"  # the storage's name on Cloudflare, from the site's first version
 API = os.environ.get("CLOUDFLARE_API_BASE", "https://api.cloudflare.com/client/v4")
 STATE = "jobs_state.json"
@@ -73,28 +74,46 @@ def value_path(namespace, name):
 
 def pull():
     DATA.mkdir(exist_ok=True)
-    body = api("GET", value_path(namespace_id(), STATE))
+    MAIL.mkdir(exist_ok=True)
+    namespace, hashes = namespace_id(), {}
+    body = api("GET", value_path(namespace, STATE))
     if body is None:
         print(f"{STATE}: none stored yet (first search)")
-        return
-    FILES[STATE].write_bytes(body)
-    HASHES.write_text(json.dumps({STATE: hashlib.sha256(body).hexdigest()}), encoding="utf-8")
-    print(f"{STATE}: {len(body):,} bytes")
+    else:
+        FILES[STATE].write_bytes(body)
+        hashes[STATE] = hashlib.sha256(body).hexdigest()
+        print(f"{STATE}: {len(body):,} bytes")
+    # Job alert emails, which site/worker.js stores as they come in.
+    names = [key["name"] for key in json.loads(api("GET", f"/storage/kv/namespaces/{namespace}/keys?prefix=mail%2F"))["result"]]
+    names = [name for name in names if re.fullmatch(r"mail/[\w-]+", name)]
+    for name in names:
+        mail_file(name).write_bytes(api("GET", value_path(namespace, name)) or b"")
+    print(f"job alert emails: {len(names)}")
+    PULLED.write_text(json.dumps({"hashes": hashes, "mail": names}), encoding="utf-8")
+
+
+def mail_file(name):
+    return MAIL / f"{name.removeprefix('mail/')}.eml"
 
 
 def push():
     namespace = namespace_id()
-    pulled = json.loads(HASHES.read_text(encoding="utf-8")) if HASHES.exists() else {}
+    pulled = json.loads(PULLED.read_text(encoding="utf-8")) if PULLED.exists() else {"hashes": {}, "mail": []}
     for name, path in FILES.items():
         if not path.exists():
             continue
         body = path.read_bytes()
-        if pulled.get(name) == hashlib.sha256(body).hexdigest():
+        if pulled["hashes"].get(name) == hashlib.sha256(body).hexdigest():
             print(f"{name}: unchanged")
             continue
         api("PUT", value_path(namespace, name), body, "application/octet-stream")
         print(f"{name}: stored {len(body):,} bytes")
-    HASHES.unlink(missing_ok=True)  # the comparison only holds for the run that did the pull
+    done = [name for name in pulled["mail"] if not mail_file(name).exists()]  # jobs.py removes each email it has read
+    for name in done:
+        api("DELETE", value_path(namespace, name))
+    if done:
+        print(f"job alert emails: deleted {len(done)} that were read")
+    PULLED.unlink(missing_ok=True)  # it only holds for the run that did the pull
 
 
 def configure_site():

@@ -28,7 +28,25 @@ The board updates a few minutes after a change reaches `main`.
 To search right away: **Actions > Job search > Run workflow**, and tick the box.
 
 The search obeys each site's robots.txt and says that it's a robot. Sites that don't allow this, such as Indeed, LinkedIn and
-Workopolis, are links on the page instead.
+Workopolis, are links on the page instead. Indeed's and LinkedIn's jobs also reach the board through the alerts they email.
+
+## Email alerts
+
+Job alerts that are forwarded to `jobs@` your domain go on the board at the next search. To set that up:
+
+1. **Let the site receive mail.** In Cloudflare, open [Email Routing](https://dash.cloudflare.com/?to=/:account/email-service/routing),
+   choose **Onboard Domain** and pick your domain. Then open the domain there, and under **Routing Rules** create a rule: `jobs`,
+   **Send to a Worker**, `suv-price-board`.
+2. **Let Gmail forward to it.** In Gmail on a computer, open **Settings > See all settings > Forwarding and POP/IMAP > Add a
+   forwarding address**, and enter `jobs@` your domain. Gmail's confirmation shows at the top of the board within minutes.
+   Leave forwarding itself off, since the next step forwards only the alerts.
+3. **Forward the alerts.** In **Filters and Blocked Addresses**, create a filter. In **From**, enter
+   `jobalerts-noreply@linkedin.com OR donotreply@jobalert.indeed.com OR alert@indeed.com`, then choose **Forward it to** that address.
+4. **Turn on the alerts.** Open the Indeed and LinkedIn links under "Check these yourself" on the board, and turn on a daily
+   email alert for each search.
+
+The website drops all other mail unread. A search deletes each alert after reading it, and keeps only the jobs, without the
+personal links in the email. Nothing tells when these jobs close, so each stays for three weeks after its email.
 
 ## Settings
 

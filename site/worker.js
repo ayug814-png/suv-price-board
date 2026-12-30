@@ -6,6 +6,9 @@
 //
 // The Worker also starts the job search every 4 hours (see scheduled() below), because GitHub's own schedule often runs
 // late or skips runs. When GitHub turns that start down, the board says so (startNotice()).
+//
+// And it takes in the job alert emails that are forwarded to jobs@ the site's domain (see email() below). The next search
+// reads them.
 
 const SESSION_COOKIE = "board_session";
 const SESSION_DAYS = 30;
@@ -19,6 +22,14 @@ const BOARD_KEY = "jobs.html";
 const TITLE = "Sudbury Job Board";
 // The outcome of the latest start, so the board can say when the site couldn't start the search.
 const START_KEY = "search_start.json";
+// Who job alerts come from. jobboard/alerts.py reads mail from these only, so a change here needs the same change there.
+const ALERT_SENDERS = ["donotreply@jobalert.indeed.com", "alert@indeed.com", "jobalerts-noreply@linkedin.com"];
+const ALERTS_PREFIX = "mail/";
+// Gmail only forwards mail to an address that confirms it wants it. The board shows what Gmail sent, to confirm with.
+const GMAIL_SENDER = "forwarding-noreply@google.com";
+const GMAIL_KEY = "gmail_request.json";
+const LARGEST_EMAIL = 1024 * 1024;
+const DAY = 24 * 60 * 60; // seconds
 const encoder = new TextEncoder();
 // Secrets piped into `wrangler secret put` can pick up a trailing newline.
 const secret = (env, name) => (env[name] || "").replace(/[\r\n]+$/, "");
@@ -38,13 +49,34 @@ export default {
     if (!(await hasSession(request, env))) {
       return respond(loginPage(url.searchParams.has("failed") ? "That password didn't match." : ""), 200);
     }
-    const [board, start] = await Promise.all([env.BOARD.get(BOARD_KEY), env.BOARD.get(START_KEY)]);
+    const [board, start, gmail] = await Promise.all([BOARD_KEY, START_KEY, GMAIL_KEY].map((key) => env.BOARD.get(key)));
     if (!board) return respond(messagePage("The board is warming up", "The first search hasn't finished yet. Check back in a few minutes."), 503);
-    return respond(board.replace("<body>", "<body>" + startNotice(start)).replace("</body>", signOut() + "</body>"), 200);
+    return respond(board.replace("<body>", () => "<body>" + startNotice(start) + gmailNotice(gmail)).replace("</body>", () => signOut() + "</body>"), 200);
   },
 
   async scheduled(controller, env, ctx) {
     ctx.waitUntil(startSearch(env));
+  },
+
+  // Mail to jobs@ the site's domain, once Cloudflare sends it here (see “Email alerts” in the README). Cloudflare has already
+  // turned away mail with a forged sender. An error here makes the other mail server try again later.
+  async email(message, env) {
+    const from = /^[^<>]*<([^<>\s]+)>$|^([^<>\s,]+)$/.exec((message.headers.get("from") || "").trim());
+    const sender = from ? (from[1] || from[2]).toLowerCase() : "";
+    if (message.rawSize > LARGEST_EMAIL || ![...ALERT_SENDERS, GMAIL_SENDER].includes(sender)) {
+      console.log("email: not a job alert, so it was dropped unread");
+      return;
+    }
+    const raw = await new Response(message.raw).arrayBuffer();
+    if (sender === GMAIL_SENDER) {
+      await env.BOARD.put(GMAIL_KEY, JSON.stringify(gmailRequest(raw, message)), { expirationTtl: 2 * DAY });
+      console.log("email: Gmail's forwarding confirmation, shown on the board");
+      return;
+    }
+    // A search deletes each email it has read. The limit is for one that no search can read.
+    await env.BOARD.put(`${ALERTS_PREFIX}${Date.now()}-${crypto.randomUUID()}`, raw, { expirationTtl: 7 * DAY });
+    await env.BOARD.delete(GMAIL_KEY); // forwarding works, so there's nothing left to confirm
+    console.log("email: a job alert, kept for the next search");
   },
 };
 
@@ -99,6 +131,46 @@ function startNotice(saved) {
   const said = last.message ? ` (GitHub said: “${escapeHtml(last.message)}”)` : "";
   return `<div class="wrap" style="padding-bottom:0"><div class="banner" role="status">The site couldn't start the last search: ${why}${said}. ` +
     `Searches still run on GitHub's backup schedule, which is often late. To fix it, follow “Keep the searches on time” in the README.</div></div>`;
+}
+
+// What Gmail's message says: who wants to forward mail here, and the code or link that allows it.
+function gmailRequest(raw, message) {
+  const subject = message.headers.get("subject") || "";
+  let text = new TextDecoder().decode(raw);
+  try { text = mailText(text); } catch (e) {} // then the board shows the message as it came
+  const link = /https:\/\/mail(?:-settings)?\.google\.com\/mail\/vf-[\w%.~=&?+/-]+/.exec(text);
+  const code = /\(#(\d{6,12})\)/.exec(subject) || /\bcode\b\D{0,20}(\d{6,12})\b/i.exec(text);
+  const who = (`${text}\n${subject}`.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g) || []).find((address) => address.toLowerCase() !== message.to.toLowerCase());
+  return { who: who || "", link: link ? link[0] : "", code: code ? code[1] : "", text: text.trim().slice(0, 2000) };
+}
+
+// The readable text of an email: its plain part, whichever of the usual ways it's encoded in.
+function mailText(mail) {
+  const parts = mail.replace(/\r\n/g, "\n").split(/^--.*$/m).map((part) => {
+    const [head, ...body] = part.trimStart().split("\n\n");
+    return { head, body: body.join("\n\n") };
+  });
+  const is = (part, kind) => new RegExp(`^content-type:\\s*text/${kind}`, "im").test(part.head);
+  const { head, body } = parts.find((part) => is(part, "plain")) || parts.find((part) => is(part, "html")) || parts[0];
+  const encoding = (/^content-transfer-encoding:\s*([\w-]+)/im.exec(head) || ["", ""])[1].toLowerCase();
+  let bytes;
+  if (encoding === "base64") bytes = atob(body.replace(/[^A-Za-z0-9+/]/g, ""));
+  else if (encoding === "quoted-printable") bytes = body.replace(/=\n/g, "").replace(/=([0-9A-F]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+  else return body;
+  return new TextDecoder().decode(Uint8Array.from(bytes, (c) => c.charCodeAt(0)));
+}
+
+// A notice at the top of the board while Gmail waits for its forwarding to be confirmed (nothing when it doesn't).
+function gmailNotice(saved) {
+  let gmail = null;
+  try { gmail = JSON.parse(saved || "null"); } catch (e) {}
+  if (!gmail) return "";
+  const how = [
+    gmail.link ? `<a href="${escapeHtml(gmail.link)}" target="_blank" rel="noopener noreferrer">confirm it with Google</a>` : "",
+    gmail.code ? `enter the code <b>${escapeHtml(gmail.code)}</b> in Gmail's forwarding settings` : "",
+  ].filter(Boolean).join(", or ") || "follow Google's message below";
+  return `<div class="wrap" style="padding-bottom:0"><div class="banner" role="status">Gmail asks whether <b>${escapeHtml(gmail.who || "someone")}</b> may forward mail to this board. ` +
+    `If that's you, ${how}. If not, ignore this.<details><summary>Google's message</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">${escapeHtml(gmail.text)}</pre></details></div></div>`;
 }
 
 function escapeHtml(text) {
