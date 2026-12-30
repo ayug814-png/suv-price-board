@@ -91,3 +91,20 @@ jobs:
                  exit 1 ;;
             *) echo "::warning::Couldn't check GH_DISPATCH_TOKEN: GitHub answered $code." ;;
           esac
+      - name: Sign in to the site and look for the board
+        run: |
+          # The address is the one the site was just deployed to. A new address can take a minute to start working.
+          site="https://$(grep -oP 'pattern = "\K[^"]+' site/wrangler.toml | head -1)"
+          password=$(printf '%s' "$BOARD_PASSWORD" | sed 's/[[:space:]]*$//')  # Wrangler drops spaces at the end too
+          jar=$(mktemp)
+          for attempt in 1 2 3 4 5 6; do
+            printf '%s' "$password" | curl -s -m 20 -o /dev/null -c "$jar" --data-urlencode password@- "$site/login" || true
+            page=$(curl -s -m 20 -b "$jar" "$site/" || true)
+            case "$page" in
+              *'id="count"'*) echo "Signing in at $site works, and the board shows."; exit 0 ;;
+              *"The board is warming up"*) echo "Signing in at $site works. The board shows once the first search has finished."; exit 0 ;;
+            esac
+            sleep 10
+          done
+          echo "::error::The site is deployed, but signing in at $site didn't show the board."
+          exit 1
