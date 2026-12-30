@@ -48,9 +48,9 @@ After changing one, run **Actions > Deploy site > Run workflow**.
 GitHub's own schedule often runs late, so the website starts the searches with `GH_DISPATCH_TOKEN`. If the board says it
 couldn't start the last search, the token has probably expired:
 
-1. On GitHub, open **Settings > Developer settings > Personal access tokens > Fine-grained tokens** and generate a new one.
-   Give it access to this repository only, with **Actions: Read and write**.
-2. Save it as the `GH_DISPATCH_TOKEN` secret, then run **Deploy site**.
+1. On GitHub, click your picture at the top right, open **Settings > Developer settings > Personal access tokens >
+   Fine-grained tokens**, and generate a new one. Give it access to this repository only, with **Actions: Read and write**.
+2. In this repository, save it as the `GH_DISPATCH_TOKEN` secret (see the table above), then run **Deploy site**.
 
 ## On your own computer
 
