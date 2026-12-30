@@ -1,0 +1,28 @@
+# Cloudflare Worker that puts the password gate in front of the board.
+# The Deploy site workflow fills in your domain and the KV namespace id (cloud_sync.py configure-site).
+name = "suv-price-board"
+main = "worker.js"
+compatibility_date = "2025-09-01"
+# Serve the site on your domain only, not on a workers.dev address or per-version preview addresses.
+workers_dev = false
+preview_urls = false
+
+# Top-level keys like routes must stay above the [[kv_namespaces]] table, or TOML files them under it.
+# routes = [
+#   { pattern = "example.com", custom_domain = true },
+#   { pattern = "www.example.com", custom_domain = true },
+# ]
+
+[[kv_namespaces]]
+binding = "BOARD"
+id = "REPLACE_WITH_KV_ID"
+
+# The repository whose job search (.github/workflows/jobs.yml) the Worker starts. The Deploy site workflow fills it in;
+# the token is the GH_DISPATCH_TOKEN secret (see the README).
+[vars]
+GITHUB_REPO = "REPLACE_WITH_REPO"
+
+# Every 4 hours: start the job search. GitHub's own schedule in jobs.yml is only a fallback, because GitHub often starts
+# scheduled runs late or skips them. (Times are UTC. In winter that's 3, 7 and 11 o'clock in Sudbury, a.m. and p.m.)
+[triggers]
+crons = ["0 */4 * * *"]

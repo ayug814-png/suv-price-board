@@ -1,0 +1,59 @@
+name: Job search
+
+# Searches the job sites and publishes the board on your domain. The site starts this every 4 hours (needs the
+# GH_DISPATCH_TOKEN secret, see the README). GitHub's own schedule below is only a fallback, since GitHub often starts
+# scheduled runs late or skips them. There's one search per 4-hour slot, so a run in a slot that already had one does nothing.
+on:
+  schedule:
+    - cron: "25 */4 * * *"
+    - cron: "41 5 * * 1"  # weekly keep-alive: GitHub pauses schedules in quiet public repositories after 60 days
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Search even if a search already ran in this 4-hour slot"
+        type: boolean
+        default: false
+  push:  # a change to the search is tested, then shows on the board right away
+    branches: [main]
+    paths: ["jobboard/**", "tests/**", "jobs.py", "cloud_sync.py", ".github/workflows/jobs.yml"]
+
+concurrency:
+  group: jobs
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  search:
+    if: github.event.schedule != '41 5 * * 1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # The Cloudflare secrets are also accepted under the spelling CLOUDFARE_*; cloud_sync.py trims stray whitespace.
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CLOUDFARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || secrets.CLOUDFARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Test the search
+        if: github.event_name == 'push'
+        run: python -m unittest discover -s tests -t .
+      - name: Fetch what earlier searches remembered
+        run: python cloud_sync.py pull
+      - name: Search for jobs and draw the board
+        run: python jobs.py ${{ (inputs.force || github.event_name == 'push') && '--force' || '' }}
+      - name: Publish the board
+        run: python cloud_sync.py push
+
+  keepalive:
+    if: github.event.schedule == '41 5 * * 1'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - run: gh workflow enable jobs.yml --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}

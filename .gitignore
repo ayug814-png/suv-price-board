@@ -1,0 +1,10 @@
+# Made by each search. On the website these live in Cloudflare's storage instead (see cloud_sync.py).
+data/
+jobs.html
+*.tmp
+
+__pycache__/
+site/node_modules/
+site/.wrangler/
+site/.dev.vars
+.claude/
