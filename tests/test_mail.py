@@ -27,7 +27,7 @@ class Mail(unittest.TestCase):
             self.enterContext(mock.patch.object(module, name, path))
         self.stored = {READ: email(FROM_INDEED, INDEED), UNKNOWN: email(FROM_LINKEDIN, "https://www.linkedin.com/comm/jobs/view/4100000001/"), OTHER: b"", "mail/../../x": b"no", "search_start.json": b"{}"}
         self.enterContext(mock.patch.object(cloud_sync, "api", self.api))
-        self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+        self.log = self.enterContext(contextlib.redirect_stdout(io.StringIO()))
 
     def api(self, method, path, body=None, content_type=None):
         """A stand-in for Cloudflare's storage."""
@@ -60,6 +60,13 @@ class Mail(unittest.TestCase):
         board = json.loads(self.stored["jobs_state.json"])["board"]
         self.assertEqual({job["employer"] for job in board["show"]}, {"Northern Pumps Ltd.", "Nickel Works - North"})
         self.assertNotIn(b"PERSONAL", self.stored["jobs_state.json"] + self.stored["jobs.html"])
+
+    def test_the_public_log_names_no_one(self):
+        for sender, shown in (("forwarding-noreply@google.com", "google.com"), ("donotreply@jobalert.indeed.com", "jobalert.indeed.com"), ("me@private.example", "someone else"), ("x@notgoogle.com", "someone else"), ("", "someone else")):
+            self.stored["latest_email.json"] = json.dumps({"at": "2026-12-30T21:30:00.000Z", "from": sender, "what": "what became of it"}).encode()
+            cloud_sync.pull()
+            self.assertTrue(self.log.getvalue().endswith(f"latest email: 2026-12-30T21:30:00.000Z, from {shown} (what became of it)\n"))
+            self.assertNotIn("@", self.log.getvalue())
 
     def test_a_skipped_search_leaves_them(self):
         cloud_sync.pull()

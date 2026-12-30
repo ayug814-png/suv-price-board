@@ -45,7 +45,10 @@ Job alerts that are forwarded to `jobs@` your domain go on the board at the next
 4. **Turn on the alerts.** Open the Indeed and LinkedIn links under "Check these yourself" on the board, and turn on a daily
    email alert for each search.
 
-The website drops all other mail unread. A search deletes each alert after reading it, and keeps only the jobs, without the
+The board shows the latest email that reached it at the end of "Where the jobs come from". If nothing arrives, check the rule
+from step 1, and look at Email Routing's **Activity log** in Cloudflare.
+
+The website drops all other mail unread, and only notes who sent the latest one. A search deletes each alert after reading it, and keeps only the jobs, without the
 personal links in the email. Nothing tells when these jobs close, so each stays for three weeks after its email.
 
 ## Settings

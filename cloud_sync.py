@@ -89,6 +89,12 @@ def pull():
     for name in names:
         mail_file(name).write_bytes(api("GET", value_path(namespace, name)) or b"")
     print(f"job alert emails: {len(names)}")
+    if latest := json.loads(api("GET", value_path(namespace, "latest_email.json")) or "null"):
+        domain = latest["from"].rpartition("@")[2]  # anyone can read this log, so it names no one else
+        sender = domain if re.fullmatch(r"(?:[\w.-]+\.)?(?:google|indeed|linkedin)\.com", domain) else "someone else"
+        print(f"latest email: {latest['at']}, from {sender} ({latest['what']})")
+    else:
+        print("latest email: none yet")
     PULLED.write_text(json.dumps({"hashes": hashes, "mail": names}), encoding="utf-8")
 
 

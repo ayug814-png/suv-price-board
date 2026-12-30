@@ -2,6 +2,7 @@
 import re
 import unittest
 from datetime import datetime, timezone
+from pathlib import Path
 
 import jobs
 from jobboard import page, rules
@@ -75,7 +76,9 @@ class Page(unittest.TestCase):
 
     def test_the_worker_can_add_its_parts(self):
         shown = draw(job())
-        self.assertEqual((shown.count("<body>"), shown.count("</body>")), (1, 1))
+        self.assertEqual((shown.count("<body>"), shown.count("<!--latest email-->"), shown.count("</body>")), (1, 1, 1))
+        worker = (Path(__file__).parent.parent / "site" / "worker.js").read_text(encoding="utf-8")
+        self.assertIn('.replace("<!--latest email-->"', worker)
         self.assertEqual(len(re.findall(r"<(?:script|link|img)[^>]*(?:src|href)=", shown)), 0)  # nothing is loaded from elsewhere
 
 

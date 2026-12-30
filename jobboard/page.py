@@ -48,6 +48,7 @@ def render(state, now):
 <summary>Where the jobs come from</summary>
 <ul class="sources">
 {_sources(state)}
+<!--latest email-->
 </ul>
 </details>
 <details>

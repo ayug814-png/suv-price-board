@@ -29,6 +29,8 @@ const ALERTS_PREFIX = "mail/";
 const GMAIL_SENDER = "forwarding-noreply@google.com";
 const GMAIL_KEY = "gmail_request.json";
 const LARGEST_EMAIL = 1024 * 1024;
+// Who sent the latest email and what became of it, so the board can tell whether any arrive (latestEmail()).
+const LATEST_KEY = "latest_email.json";
 const DAY = 24 * 60 * 60; // seconds
 const encoder = new TextEncoder();
 // Secrets piped into `wrangler secret put` can pick up a trailing newline.
@@ -49,9 +51,11 @@ export default {
     if (!(await hasSession(request, env))) {
       return respond(loginPage(url.searchParams.has("failed") ? "That password didn't match." : ""), 200);
     }
-    const [board, start, gmail] = await Promise.all([BOARD_KEY, START_KEY, GMAIL_KEY].map((key) => env.BOARD.get(key)));
+    const [board, start, gmail, latest] = await Promise.all([BOARD_KEY, START_KEY, GMAIL_KEY, LATEST_KEY].map((key) => env.BOARD.get(key)));
     if (!board) return respond(messagePage("The board is warming up", "The first search hasn't finished yet. Check back in a few minutes."), 503);
-    return respond(board.replace("<body>", () => "<body>" + startNotice(start) + gmailNotice(gmail)).replace("</body>", () => signOut() + "</body>"), 200);
+    return respond(board.replace("<body>", () => "<body>" + startNotice(start) + gmailNotice(gmail))
+      .replace("<!--latest email-->", () => latestEmail(latest)) // jobboard/page.py marks the place
+      .replace("</body>", () => signOut() + "</body>"), 200);
   },
 
   async scheduled(controller, env, ctx) {
@@ -63,20 +67,23 @@ export default {
   async email(message, env) {
     const from = /^[^<>]*<([^<>\s]+)>$|^([^<>\s,]+)$/.exec((message.headers.get("from") || "").trim());
     const sender = from ? (from[1] || from[2]).toLowerCase() : "";
-    if (message.rawSize > LARGEST_EMAIL || ![...ALERT_SENDERS, GMAIL_SENDER].includes(sender)) {
-      console.log("email: not a job alert, so it was dropped unread");
-      return;
-    }
-    const raw = await new Response(message.raw).arrayBuffer();
-    if (sender === GMAIL_SENDER) {
+    let what = "dropped unread: not from Indeed, LinkedIn or Gmail";
+    if (message.rawSize > LARGEST_EMAIL) what = "dropped unread: too big";
+    else if (sender === GMAIL_SENDER) {
+      const raw = await new Response(message.raw).arrayBuffer();
       await env.BOARD.put(GMAIL_KEY, JSON.stringify(gmailRequest(raw, message)), { expirationTtl: 2 * DAY });
-      console.log("email: Gmail's forwarding confirmation, shown on the board");
-      return;
+      what = "Gmail's request to confirm the forwarding";
+    } else if (ALERT_SENDERS.includes(sender)) {
+      const raw = await new Response(message.raw).arrayBuffer();
+      // A search deletes each email it has read. The limit is for one that no search can read.
+      await env.BOARD.put(`${ALERTS_PREFIX}${Date.now()}-${crypto.randomUUID()}`, raw, { expirationTtl: 7 * DAY });
+      await env.BOARD.delete(GMAIL_KEY); // forwarding works, so there's nothing left to confirm
+      what = "a job alert";
     }
-    // A search deletes each email it has read. The limit is for one that no search can read.
-    await env.BOARD.put(`${ALERTS_PREFIX}${Date.now()}-${crypto.randomUUID()}`, raw, { expirationTtl: 7 * DAY });
-    await env.BOARD.delete(GMAIL_KEY); // forwarding works, so there's nothing left to confirm
-    console.log("email: a job alert, kept for the next search");
+    console.log(`email: ${what}`);
+    try {
+      await env.BOARD.put(LATEST_KEY, JSON.stringify({ at: new Date().toISOString(), from: sender, what }));
+    } catch (e) {} // the storage turns down two writes in one second, and this one can be missed
   },
 };
 
@@ -171,6 +178,15 @@ function gmailNotice(saved) {
   ].filter(Boolean).join(", or ") || "follow Google's message below";
   return `<div class="wrap" style="padding-bottom:0"><div class="banner" role="status">Gmail asks whether <b>${escapeHtml(gmail.who || "someone")}</b> may forward mail to this board. ` +
     `If that's you, ${how}. If not, ignore this.<details><summary>Google's message</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">${escapeHtml(gmail.text)}</pre></details></div></div>`;
+}
+
+// A line in the list of where the jobs come from.
+function latestEmail(saved) {
+  let latest = null;
+  try { latest = JSON.parse(saved || "null"); } catch (e) {}
+  if (!latest) return "<li>Latest email: none has reached this board yet</li>";
+  const at = new Date(latest.at).toLocaleString("en-CA", { timeZone: "America/Toronto", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  return `<li>Latest email: ${escapeHtml(at)}, from ${escapeHtml(latest.from || "an unreadable address")} (${escapeHtml(latest.what)})</li>`;
 }
 
 function escapeHtml(text) {
