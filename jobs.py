@@ -42,7 +42,7 @@ def main(options):
         except Failed as e:
             sys.exit(f"The search failed: {e}")
         shown = state["board"]
-        print(f"On the board: {len(shown['show'])}; probably paid too little: {len(shown['maybe'])}; left out for experience: {shown['years']}, pay: {shown['pay']}, closed: {shown['closed']}")
+        print(f"On the board: {len(shown['show'])}; probably paid too little: {len(shown['maybe'])}; left out for experience: {shown['years']}, pay: {shown['pay']}, closed: {shown['closed']}; skipped from alert emails: {len(shown['skipped'])}")
     elif not state.get("board"):
         sys.exit("There's no earlier search to draw the page from.")
     save(STATE, json.dumps(state, ensure_ascii=False, separators=(",", ":")))

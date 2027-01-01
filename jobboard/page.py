@@ -3,11 +3,15 @@ import html
 from datetime import datetime, timedelta
 
 from . import rules
-from .search import HERE, when
+from .search import HERE, KEEP_SKIPPED, when
 from .sources import ALERTS, SEARCH_YOURSELF, SOURCES
 
 EVERY = 4  # hours between searches; site/wrangler.toml and .github/workflows/jobs.yml start them
 MIN = f"${rules.MIN_PAY:,}"
+# Why a job in an alert email isn't on the board (see _skipped() in search.py). The list starts with the closest misses.
+WHY = {"unread": "Couldn't be read from the email", "years": f"Asks for {rules.MAX_YEARS} or more years of experience", "pay": f"Pays less than {MIN}", "closed": "Has closed",
+       "own": "Not on the employer's own site under this title", "copy": "A copy of another ad", "title": "Another kind of job", "place": "Not in the Sudbury area",
+       "both": "Another kind of job, and not in the Sudbury area"}
 
 
 def render(state, now):
@@ -36,6 +40,7 @@ def render(state, now):
 <main>
 {sections}
 {_maybe(board["maybe"], now)}
+{_skipped(board["skipped"])}
 <p class="note">{_left_out(board)}</p>
 </main>
 <section class="yourself">
@@ -81,11 +86,30 @@ def _section(number, title, jobs, now):
 def _maybe(jobs, now):
     if not jobs:
         return ""
-    return f"""<details class="group maybe">
+    return f"""<details class="group folded">
 <summary>Probably under {MIN} <span class="count">{len(jobs)}</span></summary>
 <p class="none">These ads don't give the pay. Going by the job's level or by earlier posts, it's likely too low.</p>
 <ul class="jobs">
 {"".join(_job(job, now) for job in jobs)}</ul>
+</details>"""
+
+
+def _skipped(jobs):
+    if not jobs:
+        return ""
+    rows = "".join(f"""<li class="job skipped">
+<div class="what">
+<h3>{_link(job["url"], rules.text_of(job["title"]) or "Open this job")}</h3>
+<p class="facts">{" · ".join(escape(rules.text_of(part)) for part in (job["employer"], job["where"].removesuffix(", Canada")) if part)}</p>
+</div>
+<p>{WHY[job["why"]]}</p>
+</li>
+""" for job in sorted(jobs, key=lambda job: list(WHY).index(job["why"])))
+    return f"""<details class="group folded">
+<summary>Skipped from alert emails <span class="count">{len(jobs)}</span></summary>
+<p class="none">Jobs in the Indeed and LinkedIn emails of the last {KEEP_SKIPPED.days} days that aren't on the board, and why.</p>
+<ul class="jobs">
+{rows}</ul>
 </details>"""
 
 
@@ -218,7 +242,7 @@ small { font-size: 13px; color: var(--muted); }
 .filter { display: inline-flex; gap: 8px; align-items: center; margin-top: 14px; padding: 4px 0; cursor: pointer; }
 .filter input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
 .group { margin-top: 26px; }
-.group h2, .maybe summary { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.group h2, .folded summary { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
 .number { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--ink); color: var(--bg); font-size: 14px; }
 .count { color: var(--muted); font-weight: 400; font-size: 15px; }
 .jobs { list-style: none; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
@@ -238,6 +262,7 @@ dl { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.35fr) min
 dt { font-size: 12px; color: var(--muted); }
 dd { font-size: 15px; }
 dd small { display: block; }
+.skipped { align-items: baseline; padding-top: 10px; padding-bottom: 10px; font-size: 15px; }
 .whole-only .part { display: none; }
 .whole-only .job.part + .job:not(.part) { border-top: 0; }
 .whole-only .job:not(.part) ~ .job:not(.part) { border-top: 1px solid var(--line); }
@@ -250,12 +275,12 @@ dd small { display: block; }
 footer { margin-top: 26px; border-top: 1px solid var(--line); padding-top: 14px; font-size: 14px; }
 footer details + details { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 600; }
-.maybe summary { font-size: 16px; }
-.maybe summary::before { content: "\\25B8"; color: var(--muted); }
-.maybe[open] summary::before { content: "\\25BE"; }
-.maybe summary { list-style: none; }
-.maybe summary::-webkit-details-marker { display: none; }
-.maybe .none { margin-bottom: 10px; }
+.folded summary { font-size: 16px; }
+.folded summary::before { content: "\\25B8"; color: var(--muted); }
+.folded[open] summary::before { content: "\\25BE"; }
+.folded summary { list-style: none; }
+.folded summary::-webkit-details-marker { display: none; }
+.folded .none { margin-bottom: 10px; }
 footer ul { margin: 8px 0 14px; padding-left: 20px; }
 footer li { margin: 4px 0; }
 .bad { color: var(--low); }

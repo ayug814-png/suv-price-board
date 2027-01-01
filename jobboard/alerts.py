@@ -16,13 +16,15 @@ from .search import HERE
 SENDERS = {"donotreply@jobalert.indeed.com": "indeed", "alert@indeed.com": "indeed", "jobalerts-noreply@linkedin.com": "linkedin"}
 SITE_LINK = {"indeed": re.compile(r"https://[\w.-]*\bindeed\.com/[^\s\"<>]*"), "linkedin": re.compile(r"https://[\w.-]*\blinkedin\.com/(?:comm/)?jobs/view/[^\s\"<>]*")}
 JOB_LINK = re.compile(r"indeed\.com/(?:rc/clk|pagead/clk|viewjob)|linkedin\.com/(?:comm/)?jobs/view/")
+JOB_PAGE = {"indeed": "https://ca.indeed.com/viewjob?jk={}", "linkedin": "https://www.linkedin.com/jobs/view/{}/"}  # a job's page, by its number
+_ANNOUNCES = re.compile(r"\b[1-9]\d*\+? (?:new|nouve\w+)\b.{0,80}?\b(?:jobs?|emplois?|offres?)\b")  # "3 new mechanical engineer jobs"
 
 
 def read(raw):
     """What one email (its bytes) says, or None when it isn't a job alert: {"site", "sent", "jobs"}.
 
     sent is when it was sent. Each job is a dict: title, employer, where and url, and pay, excerpt and posted when they're given.
-    jobs is None when the email lists jobs in a layout this file doesn't know."""
+    One that couldn't be read has only its url, and the rest is empty. jobs is None when the email lists jobs and none could be."""
     message = message_from_bytes(raw, policy=policy.default)
     site = SENDERS.get(parseaddr(_header(message, "from"))[1].lower())
     if not site:
@@ -37,8 +39,9 @@ def read(raw):
         text, page = rules.tidy(_half(message, "plain")), _half(message, "html")
         # Each job as lines of text: from the email's plain half, and again from its HTML half.
         plain, shown = _by_job(_cards(text, SITE_LINK[site])), _by_job(_page_cards(page, SITE_LINK[site]))
-        jobs = (_indeed(plain, sent) or _indeed(shown, sent)) if site == "indeed" else _linkedin(plain, shown)
-        if not jobs and JOB_LINK.search(text + page):
+        jobs = _indeed(plain, shown, sent) if site == "indeed" else _linkedin(plain, shown)
+        says = " ".join([_header(message, "subject"), text, rules.text_of(page)])
+        if not any(job["title"] for job in jobs) and (JOB_LINK.search(text + page) or _ANNOUNCES.search(rules.plain(says))):
             jobs = None
     except Exception:  # an email can be malformed in endless ways, and one mustn't stop the search
         jobs = None
@@ -82,6 +85,10 @@ def _by_job(cards):
         found = re.search(r"/jobs/view/(?:[^/?]*-)?(\d+)|[?&]jk=([0-9a-f]{16})\b", link)
         jobs.setdefault(found[1] or found[2] if found else link, []).extend(lines)
     return jobs
+
+
+def _unread(site, number):
+    return {"title": "", "employer": "", "where": "", "url": JOB_PAGE[site].format(number)}
 
 
 def _page_cards(page, link):
@@ -135,35 +142,43 @@ class _Page(HTMLParser):
 _AGE = re.compile(r"(?:posted )?(?:(\d+)\+? days? ago|\d+ (?:hour|minute)s? ago|just posted|today|(yesterday)|il y a (\d+)\+? jours?|il y a \d+ (?:heure|minute)s?|publie a l'instant|aujourd'hui|(hier))")
 
 
-def _indeed(cards, sent):
-    jobs = []
-    for number, lines in cards.items():
-        # The last lines without a gap: a greeting can stand before the first job.
-        blocks = [block.split("\n") for block in "\n".join(lines).split("\n\n")]
-        lines = [line for line in next((block for block in reversed(blocks) if len(block) > 1), []) if line and not re.fullmatch(r"[\d.]+", line)]  # a number is the employer's rating
-        age = next(filter(None, (_AGE.fullmatch(rules.plain(line)) for line in lines)), None)
-        if len(lines) < 2 or number.startswith("https:") and not (age or JOB_LINK.search(number)):
-            continue
-        title, employer, *more = lines
-        more = [line for line in more if not re.search(r"(?i)\bestim.*\$|\$.*\bestim", line)]  # Indeed's own guess at the pay
-        name, dash, where = employer.rpartition(" - ")
-        if dash and (rules.place(where) or not (more and rules.place(more[0]))):
-            employer = name
-        else:
-            where, more = (more[0], more[1:]) if more else ("", [])
-        job = {"title": title, "employer": employer, "where": where, "url": _indeed_link(number, title, employer, where), "excerpt": " ".join(more)}
-        if age:
-            job["posted"] = (sent - timedelta(days=1 if age[2] or age[4] else int(age[1] or age[3] or 0))).strftime("%Y-%m-%d")
-        if pay := next((line for line in more if "$" in line and len(line) < 70), None):
-            job["pay"] = rules.pay(pay, shown_as_pay=True)
-        jobs.append(job)
-    return jobs
+def _indeed(plain, shown, sent):
+    jobs = {}
+    for number in {**plain, **shown}:
+        job = _indeed_job(number, plain.get(number, []), sent) or _indeed_job(number, shown.get(number, []), sent)
+        if job:  # a paid ad can have a different link in each half, or be in only one of them
+            jobs.setdefault((job["title"], job["employer"], job["where"]), job)
+        elif not number.startswith("https:"):
+            jobs[number] = _unread("indeed", number)
+    return list(jobs.values())
+
+
+def _indeed_job(number, lines, sent):
+    # The last lines without a gap: a greeting can stand before the first job.
+    blocks = [block.split("\n") for block in "\n".join(lines).split("\n\n")]
+    lines = [line for line in next((block for block in reversed(blocks) if len(block) > 1), []) if line and not re.fullmatch(r"[\d.]+", line)]  # a number is the employer's rating
+    age = next(filter(None, (_AGE.fullmatch(rules.plain(line)) for line in lines)), None)
+    if len(lines) < 2 or number.startswith("https:") and not (age or JOB_LINK.search(number)):
+        return None
+    title, employer, *more = lines
+    more = [line for line in more if not re.search(r"(?i)\bestim.*\$|\$.*\bestim", line)]  # Indeed's own guess at the pay
+    name, dash, where = employer.rpartition(" - ")
+    if dash and (rules.place(where) or not (more and rules.place(more[0]))):
+        employer = name
+    else:
+        where, more = (more[0], more[1:]) if more else ("", [])
+    job = {"title": title, "employer": employer, "where": where, "url": _indeed_link(number, title, employer, where), "excerpt": " ".join(more)}
+    if age:
+        job["posted"] = (sent - timedelta(days=1 if age[2] or age[4] else int(age[1] or age[3] or 0))).strftime("%Y-%m-%d")
+    if pay := next((line for line in more if "$" in line and len(line) < 70), None):
+        job["pay"] = rules.pay(pay, shown_as_pay=True)
+    return job
 
 
 def _indeed_link(number, title, employer, where):
     if number.startswith("https:"):  # paid ads have only a personal link, but a search for the job finds it just as well
         return "https://ca.indeed.com/jobs?" + urlencode({"q": f"{title} {employer}", "l": where})
-    return f"https://ca.indeed.com/viewjob?jk={number}"
+    return JOB_PAGE["indeed"].format(number)
 
 
 # --- LinkedIn -------------------------------------------------------------------------------------------------------
@@ -184,9 +199,10 @@ def _linkedin(plain, shown):
         if len(lines) < 3 and len(page_lines) > 1:
             lines = [page_lines[0], *page_lines[1].split(" · "), *page_lines[2:]]
         if len(lines) < 3:
+            jobs.append(_unread("linkedin", number))
             continue
         title, employer, where = lines[:3]
         pay = next(filter(None, (rules.pay(line, shown_as_pay=True) for line in page_lines[2:5] if "$" in line and len(line) < 70)), None)
-        jobs.append({"title": title, "employer": employer, "where": _WORKPLACE.sub("", where), "url": f"https://www.linkedin.com/jobs/view/{number}/", "pay": pay})
+        jobs.append({"title": title, "employer": employer, "where": _WORKPLACE.sub("", where), "url": JOB_PAGE["linkedin"].format(number), "pay": pay})
     return jobs
 

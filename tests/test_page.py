@@ -16,8 +16,8 @@ def job(**more):
             "links": [{"name": "Acme", "url": "https://acme.example/1"}], **more}
 
 
-def draw(*show, maybe=(), problems=None, lists=None, mailed=None, **counts):
-    state = {"searched": "2026-12-30T20:00:00+00:00", "problems": problems or {}, "lists": lists or {}, "mailed": mailed or {}, "board": {"show": list(show), "maybe": list(maybe), "years": 0, "pay": 0, "closed": 0, **counts}}
+def draw(*show, maybe=(), skipped=(), problems=None, lists=None, mailed=None, **counts):
+    state = {"searched": "2026-12-30T20:00:00+00:00", "problems": problems or {}, "lists": lists or {}, "mailed": mailed or {}, "board": {"show": list(show), "maybe": list(maybe), "skipped": list(skipped), "years": 0, "pay": 0, "closed": 0, **counts}}
     return page.render(state, NOW)
 
 
@@ -73,6 +73,15 @@ class Page(unittest.TestCase):
         self.assertNotIn("Indeed alert emails", after)
         problem = text(draw(job(), mailed={"linkedin": "2026-12-30T04:30:00+00:00"}, problems={"linkedin": {"why": "a new layout", "since": "2026-12-30T20:00:00+00:00"}}))
         self.assertIn("LinkedIn alert emails : some couldn't be read (a new layout)", problem)
+
+    def test_jobs_skipped_from_alert_emails(self):
+        self.assertNotIn("Skipped from alert emails", draw(job()))
+        skipped = [{"title": "<b>Nurse", "employer": "Clinic & Co", "where": "Toronto, ON", "url": "https://l.example/1", "why": "both"}, {"title": "", "employer": "", "where": "", "url": "https://l.example/2", "why": "unread"},
+                   {"title": "Process Engineer", "employer": "Acme", "where": "Lively, Ontario, Canada", "url": "https://l.example/3", "why": "title"}]
+        shown = draw(job(), skipped=skipped)
+        self.assertRegex(text(shown), r"Skipped from alert emails 3 .* 7 days .* Open this job Couldn't be read from the email Process Engineer Acme · Lively, Ontario Another kind of job Nurse Clinic & Co · Toronto, ON Another kind of job, and not in the Sudbury area")
+        self.assertIn('<a href="https://l.example/3" target="_blank" rel="noopener noreferrer">Process Engineer</a>', shown)
+        self.assertNotIn("<b>Nurse", shown)
 
     def test_the_worker_can_add_its_parts(self):
         shown = draw(job())

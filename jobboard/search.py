@@ -2,7 +2,8 @@
 
 Everything it learns stays in `state` (data/jobs_state.json, kept in the website's storage between searches):
     searched  when the last search ran
-    lists     each site's last list of ads, so a site that's down for a while doesn't empty the board
+    lists     each site's last list of ads, so a site that's down for a while doesn't empty the board; for the alert emails, also
+              the jobs that were "skipped", since their title or place isn't what the board is for
     mailed    when the last job alert email from each site was sent
     problems  the sites the last search couldn't read, and why
     read      the ads that have been read in full, so they aren't fetched again every four hours
@@ -21,6 +22,7 @@ from .web import Blocked, Failed, Gone, host_of
 
 HERE = ZoneInfo("America/Toronto")  # Sudbury's time zone
 KEEP_LISTS = timedelta(days=3)  # how long a site's last list stands in for it while it can't be read
+KEEP_SKIPPED = timedelta(days=7)  # how long the page lists a job from an alert email that isn't on the board, with the reason
 READ_AGAIN = timedelta(hours=20)  # an ad is read again after this long, in case it changed
 NEW_FOR = timedelta(hours=24)  # how long a job is marked as new
 TOO_OLD = timedelta(days=90)  # job sites keep some ads for years; employers' own sites have no limit
@@ -55,13 +57,18 @@ def search(state, web, now, log=print, mail=()):
         raise Failed("no site could be read, so the board stays as it was")
     for source in ALERTS:
         emails = [email for email in mail if email["site"] == source.id]
-        ads = list({found["url"]: found for found in kept(ad(**job) for email in emails for job in email["jobs"] or [])}.values())
-        lists[source.id] = _list_now(source, ads, lists, now)
+        new = {job["url"]: {**job, "seen": stamp(now)} for email in emails for job in email["jobs"] or []}
+        # Jobs that were skipped earlier are tried again, since the rules may have changed: an alert names a job only once.
+        listed = {**{job["url"]: job for job in lists.get(source.id, {}).get("skipped", []) if now - when(job["seen"]) <= KEEP_SKIPPED}, **new}
+        fits = {url: ad(**job) for url, job in listed.items()}
+        ads = kept(fits.values())
+        lists[source.id] = {**_list_now(source, ads, lists, now), "skipped": [job for url, job in listed.items() if not fits[url]]}
         if emails:
             state.setdefault("mailed", {})[source.id] = stamp(max(email["sent"] for email in emails))
         if any(email["jobs"] is None for email in emails):
             state["problems"][source.id] = {"why": "an email has a layout this program doesn't know", "since": before.get(source.id, {}).get("since", stamp(now))}
-        log(f"{source.name}: {len(emails)} new, {len(ads)} matching ads{', one or more unreadable' if source.id in state['problems'] else ''}")
+        unreadable = source.id in state["problems"] or not all(job["title"] for job in new.values())
+        log(f"{source.name}: {len(emails)} new with {len(new)} jobs, {len(ads)} matching ads{', some unreadable' if unreadable else ''}")
     first_search = not state.get("searched")
     state["searched"] = stamp(now)
 
@@ -78,7 +85,7 @@ def search(state, web, now, log=print, mail=()):
     for job in listed:
         _remember(job, state, now, first_search)
     _forget(state, now)
-    return board(listed, state, now)
+    return {**board(listed, state, now), "skipped": _skipped(listed, state, complete, now)}
 
 
 def _list_now(source, ads, lists, now):
@@ -191,7 +198,7 @@ def drop_copies(jobs, complete):
             text = " ".join(full.get("text", "") for full in job["full"])
             named = re.search(r"\b([A-Z][\w&+.'-]*(?: [A-Z][\w&+.'-]*){0,4}) is (?:currently |actively )?(?:seeking|looking|hiring|recruiting)", text)
             job["employer_key"], job["employer"] = employer(named[1]) if named else ("", "Employer not named")
-            if job["employer_key"] in complete or (job["employer_key"], job["words"]) in same:
+            if job["employer_key"] in complete or named and (job["employer_key"], job["words"]) in same:
                 continue
         kept.append(job)
     rewrites = [job for job in kept if reworded(job)]
@@ -297,13 +304,33 @@ def board(jobs, state, now):
     result = {"show": [], "maybe": [], "years": 0, "pay": 0, "closed": 0}
     for job in sorted(jobs, key=lambda job: (job["posted"] or job["first"][:10], job["first"]), reverse=True):
         job["guess"] = None if job["pay"] else guess_pay(job, state.get("pay", {}))
-        outcome = verdict(job, now)
+        job["outcome"] = outcome = verdict(job, now)
         if outcome in ("show", "maybe"):
             result[outcome].append({key: job[key] for key in ("key", "section", "title", "employer", "place", "also", "experience", "read", "pay", "guess", "level",
                                                                "terms", "posted", "closes", "new", "links")})
         else:
             result[outcome] += 1
     return result
+
+
+def _skipped(jobs, state, complete, now):
+    """The jobs in the last week's alert emails that aren't on the board, newest first, and why (see WHY in page.py)."""
+    outcomes = {found["url"]: job["outcome"] for job in jobs for _, found in job["ads"]}
+    result = []
+    for source in ALERTS:
+        for found in state["lists"][source.id]["ads"]:
+            why = outcomes.get(found["url"]) or ("own" if employer(found["employer"])[0] in complete else "copy")
+            result.append({**found, "where": found["place"], "town": "here", "why": why})
+        for job in state["lists"][source.id]["skipped"]:
+            town = "here" if rules.place(job["where"]) else rules.plain(job["where"]).split(",")[0]
+            why = "unread" if not job["title"] else "place" if rules.section(job["title"]) else "title" if town == "here" else "both"
+            result.append({**job, "town": town, "why": why})
+    once = {}  # both sites can have a job, and one site can have it under several numbers
+    for found in sorted(result, key=lambda found: found["seen"], reverse=True):
+        if found["why"] not in ("show", "maybe") and now - when(found["seen"]) <= KEEP_SKIPPED:
+            name = (employer(found["employer"])[0], title_words(found["title"]), found["town"]) if found["title"] else found["url"]
+            once.setdefault(name, {key: found[key] for key in ("title", "employer", "where", "url", "why")})
+    return list(once.values())
 
 
 def stamp(moment):

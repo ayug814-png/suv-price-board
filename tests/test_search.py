@@ -3,7 +3,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
-from jobboard import search
+from jobboard import page, search
 from jobboard.sources import ad
 from jobboard.web import Blocked, Failed, Gone
 
@@ -78,6 +78,10 @@ class Combining(SearchCase):
         trabajo = FakeSource("trabajo", "Trabajo", [job("Junior Mining Mechanical Designer", "Careermine", "https://r/1"), job("Mechanical Engineer", "Careermine", "https://r/2")], own=False,
                              details={"https://r/1": {"text": "EXP is seeking a Junior Mechanical Drafter in Sudbury."}, "https://r/2": {"text": "Acme Mining is seeking an engineer. Salary $120,000 a year."}})
         self.assertEqual(self.titles(self.run_search(own, trabajo)), ["Acme Mining: Mechanical Engineer"])
+
+    def test_an_ad_without_an_employer_stays(self):
+        site = FakeSource("site", "Some site", [job("Mechanical Engineer", "", "https://a/1", text="Salary $120,000 a year.")], own=False)
+        self.assertEqual(self.titles(self.run_search(site)), ["Employer not named: Mechanical Engineer"])
 
     def test_old_ads_on_job_sites_are_left_out(self):
         pay = {"text": LONG + "\nSalary: $100,000 a year"}
@@ -249,6 +253,40 @@ class AlertEmails(SearchCase):
     def test_a_job_that_left_the_employers_own_list_is_closed(self):
         mail = [self.email(("Mechanical Engineer", "Vale Base Metals", "Sudbury, ON", "https://www.linkedin.com/jobs/view/1/"))]
         self.assertEqual(self.titles(self.run_search(FakeSource("vale", "Vale"), mail=mail)), [])
+
+    def test_every_job_that_is_not_on_the_board_is_listed_with_the_reason(self):
+        link = "https://www.linkedin.com/jobs/view/{}/".format
+        email = self.email(("Mechanical Engineer", "Acme", "Lively, ON", link(1)), ("Process Engineer", "Acme", "Lively, ON", link(2)), ("Mechanical Engineer", "Acme", "Toronto, ON", link(3)),
+                           ("Nurse", "Clinic", "Toronto, ON", link(4)), ("Mechanical Engineer", "Vale", "Sudbury, ON", link(5)), ("Mechanical Designer", "Cheap Co", "Sudbury, ON", link(6)),
+                           ("Graduate Mechanical Engineer", "Acme", "Sudbury, ON", link(8)), ("", "", "", link(7)), ("Chief Mechanical Engineer", "Old Co", "Sudbury, ON", link(10)),
+                           ("Lead Mechanical Engineer", "Late Co", "Sudbury, ON", link(11)))
+        self.site.ads = [job("Chief Mechanical Engineer", "Old Co", "https://a.example/1", text=LONG + "12 years of experience required. Salary: $150,000 a year"),
+                         job("Lead Mechanical Engineer", "Late Co", "https://a.example/2", text=LONG + "Salary: $150,000 a year", closes="2026-12-01")]
+        email["jobs"][5]["pay"] = {"low": 50_000, "high": 60_000, "unit": "year", "text": "$50,000–$60,000 a year"}
+        board = self.run_search(self.site, FakeSource("vale", "Vale"), mail=[email])
+        self.assertEqual((self.titles(board), self.titles(board, "maybe")), (["Acme: Mechanical Engineer"], ["Acme: Graduate Mechanical Engineer"]))
+        self.assertEqual({job["url"]: job["why"] for job in board["skipped"]}, {link(2): "title", link(3): "place", link(4): "both", link(5): "own", link(6): "pay", link(7): "unread", link(10): "years", link(11): "closed"})
+        self.assertLessEqual({job["why"] for job in board["skipped"]}, set(page.WHY))
+        self.assertIn({"title": "Process Engineer", "employer": "Acme", "where": "Lively, ON", "url": link(2), "why": "title"}, board["skipped"])
+        self.site.ads = []
+        later = self.run_search(self.site, state=self.state, now=NOW + timedelta(days=3), mail=[self.email(("Nurse", "Clinic", "Toronto, ON", link(4)), ("Cook", "Diner", "Sudbury, ON", link(9)))])["skipped"]
+        self.assertEqual({job["url"] for job in later[:2]}, {link(4), link(9)})  # the newest first, and each job once
+        self.assertEqual({job["url"] for job in later[2:]}, {link(number) for number in (2, 3, 6, 7)})  # the others' own ads are gone, so nothing rules out their jobs any more
+        self.assertEqual({job["url"] for job in self.run_search(self.site, state=self.state, now=NOW + timedelta(days=8))["skipped"]}, {link(4), link(9)})
+        self.assertEqual(self.run_search(self.site, state=self.state, now=NOW + timedelta(days=11))["skipped"], [])
+
+    def test_a_skipped_job_that_several_emails_have_is_listed_once(self):
+        link = "https://www.linkedin.com/jobs/view/{}/".format
+        mail = [self.email(("Process Engineer", "Acme", "Greater Sudbury, Ontario, Canada", link(1)), ("Mechanical Engineer", "Acme", "Toronto, Ontario, Canada", link(2)), ("Process Engineer", "Acme Inc.", "Lively, ON", link(3)), ("", "", "", link(4)), ("", "", "", link(5))),
+                self.email(("Process Engineer", "Acme", "Sudbury, ON", "https://ca.indeed.com/viewjob?jk=1"), ("Mechanical Engineer", "Acme", "Toronto, ON", "https://ca.indeed.com/viewjob?jk=2"), ("Mechanical Engineer", "Acme", "Ottawa, ON", "https://ca.indeed.com/viewjob?jk=3"), site="indeed")]
+        found = self.run_search(self.site, mail=mail)["skipped"]
+        self.assertEqual(sorted((job["title"], job["where"].split(",")[0].removeprefix("Greater ")) for job in found), [("", ""), ("", ""), ("Mechanical Engineer", "Ottawa"), ("Mechanical Engineer", "Toronto"), ("Process Engineer", "Sudbury")])
+
+    def test_a_skipped_job_goes_on_the_board_once_the_rules_allow_it(self):
+        self.run_search(self.site, mail=[self.email(("Rotating Equipment Engineer", "Acme", "Sudbury, ON", "https://www.linkedin.com/jobs/view/1/"))])
+        with mock.patch("jobboard.rules.section", return_value=1):
+            board = self.run_search(self.site, state=self.state, now=NOW + timedelta(days=2))
+        self.assertEqual((self.titles(board), board["skipped"]), (["Acme: Rotating Equipment Engineer"], []))
 
     def test_an_email_that_cannot_be_read_is_reported(self):
         self.run_search(self.site, mail=[self.email(site="indeed"), {"site": "linkedin", "sent": NOW, "jobs": None}])

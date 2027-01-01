@@ -38,7 +38,7 @@ INDEED_PAGE = """
 <table><tr><td><h2><a href="https://ca.indeed.com/rc/clk/dl?jk=0123456789abcdef&amp;qd=PERSONAL"><b>Mechanical</b> Engineer</a></h2></td></tr>
 <tr><td>Northern Pumps - Mining</td><td>3.9</td></tr><tr><td>Sudbury, ON P3E 5P4</td></tr>
 <tr><td>$95,000 - $115,000 a year</td></tr><tr><td>Design pump stations.</td></tr><tr><td>30+ days ago</td></tr></table>
-<table><tr><td><a href="https://engage.indeed.com/f/a/PERSONAL">Mechanical Designer</a></td></tr><tr><td>Nickel Works - Lively, ON</td></tr><tr><td>Hier</td></tr></table>
+<table><tr><td><a href="https://engage.indeed.com/f/a/PERSONAL">Mechanical Designer - Conveyors</a></td></tr><tr><td>Nickel Works - North - Lively, ON</td></tr><tr><td>Hier</td></tr></table>
 <a href="https://ca.indeed.com/alerts/edit?alid=PERSONAL">Edit this alert</a><p>Indeed Ireland Operations</p></body></html>"""
 LINKEDIN = """\
 Your job alert for mechanical engineer in Greater Sudbury, Ontario, Canada
@@ -100,7 +100,12 @@ class Indeed(unittest.TestCase):
     def test_the_html_half_alone(self):
         self.assertEqual(summary(email(FROM_INDEED, page=INDEED_PAGE)), [
             ("Mechanical Engineer", "Northern Pumps - Mining", "Sudbury, ON P3E 5P4", "$95,000–$115,000 a year", "2026-11-29", "https://ca.indeed.com/viewjob?jk=0123456789abcdef"),
-            ("Mechanical Designer", "Nickel Works", "Lively, ON", None, "2026-12-28", "https://ca.indeed.com/jobs?q=Mechanical+Designer+Nickel+Works&l=Lively%2C+ON")])
+            ("Mechanical Designer - Conveyors", "Nickel Works - North", "Lively, ON", None, "2026-12-28", "https://ca.indeed.com/jobs?q=Mechanical+Designer+-+Conveyors+Nickel+Works+-+North&l=Lively%2C+ON")])
+
+    def test_a_job_in_only_one_half(self):
+        paid = '<p><a href="https://ca.indeed.com/pagead/clk/dl?ad=PERSONAL">Senior Mechanical Designer</a></p><p>Acme</p><p>Sudbury, ON</p><a href="https://ca.indeed.com/alerts/edit'
+        both = summary(email(FROM_INDEED, INDEED, INDEED_PAGE.replace('<a href="https://ca.indeed.com/alerts/edit', paid)))
+        self.assertEqual([job[:3] for job in both], [("Mechanical Engineer", "Northern Pumps Ltd.", "Sudbury, ON"), ("Mechanical Designer - Conveyors", "Nickel Works - North", "Lively, ON"), ("Senior Mechanical Designer", "Acme", "Sudbury, ON")])
 
     def test_its_own_guess_at_the_pay_does_not_count(self):
         first, second = alerts.read(email(FROM_INDEED, INDEED))["jobs"]
@@ -136,8 +141,17 @@ class AnyEmail(unittest.TestCase):
         self.assertIsNone(alerts.read(b""))
 
     def test_a_new_layout_is_noticed(self):
-        self.assertIsNone(alerts.read(email(FROM_LINKEDIN, "Job https://www.linkedin.com/comm/jobs/view/4100000001/"))["jobs"])
-        self.assertEqual(alerts.read(email(FROM_LINKEDIN, "Your job alert was created."))["jobs"], [])
+        for unknown in ("Job https://www.linkedin.com/comm/jobs/view/4100000001/", "3 new mechanical engineer jobs in Sudbury, ON", "1 nouvel emploi"):
+            self.assertIsNone(alerts.read(email(FROM_LINKEDIN, unknown))["jobs"])
+        for none in ("Your job alert was created. We'll email you new jobs.", "0 new jobs for mechanical engineer"):
+            self.assertEqual(alerts.read(email(FROM_LINKEDIN, none))["jobs"], [])
+
+    def test_a_job_that_cannot_be_read_is_still_listed(self):
+        for sender, text, lost, url in ((FROM_LINKEDIN, LINKEDIN, "Nickel Works\nLively, ON\n", "https://www.linkedin.com/jobs/view/4100000002/"),
+                                        (FROM_INDEED, INDEED + "\nhttps://ca.indeed.com/rc/clk/dl?jk=fedcba9876543210&qd=PERSONAL\n", "", "https://ca.indeed.com/viewjob?jk=fedcba9876543210")):
+            *read, unread = alerts.read(email(sender, text.replace(lost, "")))["jobs"]
+            self.assertEqual(unread, {"title": "", "employer": "", "where": "", "url": url})
+            self.assertTrue(read and all(ad(**job) for job in read))
 
     def test_odd_emails_do_not_stop_the_search(self):
         raw = email(FROM_LINKEDIN, LINKEDIN)
